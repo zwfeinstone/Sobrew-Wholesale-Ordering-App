@@ -1,13 +1,15 @@
 {
   "projectOrigin": "https://ovrzooxvvernqqcotpkv.supabase.co",
-  "capturedAt": "2026-10-31T18:36:35.922Z",
+  "capturedAt": "2026-12-06T13:10:46.140Z",
   "jwks": {
     "keys": [
       {
         "alg": "ES256",
         "crv": "P-256",
         "ext": true,
-        "key_ops": ["verify"],
+        "key_ops": [
+          "verify"
+        ],
         "kid": "986f1d9f-8641-4e2d-9542-806f2869a648",
         "kty": "EC",
         "use": "sig",
