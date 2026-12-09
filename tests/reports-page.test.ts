@@ -7,6 +7,7 @@ import { buildDeferredPayAccountingSummary } from '@/lib/deferred-pay-accounting
 const state = vi.hoisted(() => ({
   client: null as unknown as ReturnType<typeof supabaseReadStub>['client'],
   commerce: vi.fn(),
+  purchaserNames: vi.fn(),
   scope: vi.fn(),
   deferred: vi.fn(),
   authorize: vi.fn(),
@@ -42,7 +43,10 @@ vi.mock('@/lib/admin-center-scope', () => ({
   scopeCentersForAdmin: (query: unknown) => query,
   scopeCenterRelatedQueryForAdmin: (query: unknown) => query,
 }));
-vi.mock('@/lib/admin-report-commerce', () => ({ loadReportCommerce: state.commerce }));
+vi.mock('@/lib/admin-report-commerce', () => ({
+  loadReportCommerce: state.commerce,
+  loadRecentOrderPurchaserNames: state.purchaserNames,
+}));
 vi.mock('@/lib/deferred-pay-accounting-data', () => ({ loadDeferredPayAccounting: state.deferred }));
 vi.mock('@/lib/supabase/server', () => ({ createClient: async () => state.client }));
 vi.mock('@/lib/supabase/admin', () => ({ getSupabaseAdmin: () => state.client }));
@@ -72,6 +76,7 @@ beforeEach(() => {
     };
   });
   state.commerce.mockReset().mockResolvedValue({ orders: { data: [], error: null }, orderItems: { data: [], error: null } });
+  state.purchaserNames.mockReset().mockResolvedValue(new Map());
   state.scope.mockReset().mockResolvedValue(null);
   state.deferred.mockReset().mockResolvedValue({ data: null, error: null });
   state.payrollAccess = true;
@@ -659,6 +664,24 @@ describe('shipped order GPM view', () => {
   const query = (params: Record<string, string>) => renderFixture({ report: 'recent_order_gpm', ...params });
   const renderFixture = async (params: Record<string, string>) =>
     renderToStaticMarkup(await ReportsPage({ searchParams: Promise.resolve(params) }));
+
+  it('renders a Shopify buyer rather than the gift recipient or Unknown center', async () => {
+    state.client = supabaseReadStub().client;
+    const order = { id: 'retail-order', center_id: null, shopify_order_id: '1200', shipping_name: 'Gift Recipient',
+      status: 'Shipped', created_at: '2026-12-08T11:00:00Z', shipped_at: '2026-12-08T12:00:00Z' };
+    state.commerce.mockResolvedValue({
+      orders: { data: [order], error: null },
+      orderItems: { data: [{ id: 'line', order_id: order.id, product_id: 'coffee', qty: 1,
+        line_total_cents: 1500, cogs_snapshot_at: order.shipped_at, cogs_material_cents: 800 }], error: null },
+      recentPage: { page: 1, total: 1 },
+    });
+    state.purchaserNames.mockResolvedValue(new Map([[order.id, 'Shopify Buyer']]));
+    const html = await query({});
+    expect(html).toContain('Shopify Buyer');
+    expect(html).not.toContain('Gift Recipient');
+    expect(html).not.toContain('Unknown center');
+    expect(state.purchaserNames).toHaveBeenCalledWith(state.client, [order]);
+  });
 
   it('starts all-time when opened from Overview and explains the date fields', async () => {
     state.client = supabaseReadStub().client;
