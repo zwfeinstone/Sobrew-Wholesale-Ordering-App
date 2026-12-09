@@ -280,6 +280,29 @@ describe('margin leak ranking', () => {
 });
 
 describe('recent order GPM rows', () => {
+  it('adds Shopify shipping revenue once, excludes tax, and keeps carrier COGS unchanged', () => {
+    const date = '2026-12-08T12:00:00.000Z';
+    const orders = [
+      { ...shippedOrder('shopify', date), shopify_order_id: '1193', shopify_shipping_collected_cents: '600', shopify_tax_collected_cents: 250, shipping_cost_cents: 1051 },
+      { ...shippedOrder('legacy', date), shopify_order_id: '1192', shopify_shipping_collected_cents: null, shipping_cost_cents: 0 },
+      { ...shippedOrder('wholesale', date), shopify_shipping_collected_cents: 600, shipping_cost_cents: 0 },
+    ];
+    const orderItems = [
+      { ...shippedLine({ grossProfitCents: -150, id: 'coffee', orderId: 'shopify', productId: 'coffee', productName: 'Coffee', revenueCents: 2000 }), cogs_material_cents: 1450, cogs_product_cents: 1450, cogs_shipping_cents: 700 },
+      { ...shippedLine({ grossProfitCents: -263, id: 'tea', orderId: 'shopify', productId: 'tea', productName: 'Tea', revenueCents: 998 }), cogs_material_cents: 910, cogs_product_cents: 910, cogs_shipping_cents: 351 },
+      shippedLine({ grossProfitCents: 200, id: 'legacy-coffee', orderId: 'legacy', productId: 'coffee', productName: 'Coffee', revenueCents: 1000 }),
+      shippedLine({ grossProfitCents: 200, id: 'wholesale-coffee', orderId: 'wholesale', productId: 'coffee', productName: 'Coffee', revenueCents: 1000 }),
+    ];
+    const input = { centers: [], orderItems, orders, products: [], productionRuns: [] };
+    const rows = buildRecentOrderGpmRows(input);
+    const shopify = rows.find((row) => row.id === 'shopify');
+    expect(shopify).toMatchObject({ revenueCents: 3598, totalCogsCents: 3411, grossProfitCents: 187, lineCount: 2 });
+    expect(shopify?.marginPercent).toBeCloseTo(5.1973, 3);
+    expect(rows.filter((row) => row.id !== 'shopify').map((row) => row.revenueCents)).toEqual([1000, 1000]);
+    expect(buildRecentOrderGpmRows({ ...input, productId: 'coffee' }).find((row) => row.id === 'shopify'))
+      .toMatchObject({ revenueCents: 2400, totalCogsCents: 2150, grossProfitCents: 250 });
+  });
+
   it('returns the newest shipped orders with gross profit dollars and margin percent', () => {
     const orders = [
       shippedOrder('older', '2026-07-01T12:00:00.000Z'),
