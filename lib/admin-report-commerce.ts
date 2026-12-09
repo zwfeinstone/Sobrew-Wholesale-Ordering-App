@@ -4,7 +4,7 @@ import { compareRecentReportOrders, recentOrderMergeOffset } from '@/lib/recent-
 import { fetchAllByIds, fetchAllPages } from '@/lib/supabase/pagination';
 
 export const REPORT_ORDER_SELECT = 'id,center_id,status,subtotal_cents,shipping_cost_cents,processing_fee_cents,donation_cogs_cents,created_at,shipped_at';
-const RECENT_REPORT_ORDER_SELECT = `${REPORT_ORDER_SELECT},shopify_order_id,shopify_shipping_collected_cents`;
+const RECENT_REPORT_ORDER_SELECT = `${REPORT_ORDER_SELECT},shopify_order_id,shopify_shipping_collected_cents,shipping_name`;
 export const REPORT_ORDER_ITEM_SELECT = 'id,order_id,product_id,product_name_snapshot,qty,unit_price_cents,line_total_cents,shipping_boxes_used,cogs_material_cents,cogs_labor_cents,cogs_fixed_cents,cogs_tape_cents,cogs_shipping_label_cents,cogs_branding_label_cents,cogs_fixed_other_cents,cogs_product_cents,cogs_shipping_cents,cogs_processing_fee_cents,cogs_donation_cents,cogs_total_cents,cogs_unit_cents,cogs_source,cogs_estimated,cogs_snapshot_at';
 
 type RecentOrders = { limit: number; page?: number; centerId?: string; productId?: string; start?: string; endExclusive?: string; error?: string };
@@ -84,6 +84,35 @@ async function loadRecentReportOrders(
   const error = streams.find((stream) => stream.error)?.error ?? null;
   const data = error ? [] : streams.flatMap((stream) => stream.data).sort(compareRecentReportOrders).slice(0, limit);
   return { data, error, total, page: actualPage };
+}
+
+/** Use only the names from import receipts for retail orders already scoped by the report. */
+export async function loadRecentOrderPurchaserNames(
+  admin: SupabaseClient<Database>,
+  orders: readonly { id: string; center_id: string | null; shopify_order_id?: string | null }[],
+) {
+  const retailIds = orders.filter((order) => !order.center_id && order.shopify_order_id).map((order) => order.id);
+  const names = new Map<string, string>();
+  if (!retailIds.length) return names;
+
+  const { data, error } = await admin.from('shopify_order_imports')
+    .select('order_id,customer_first:payload->customer->>first_name,customer_last:payload->customer->>last_name,billing_name:payload->billing_address->>name,billing_first:payload->billing_address->>first_name,billing_last:payload->billing_address->>last_name')
+    .in('order_id', retailIds)
+    .eq('status', 'imported')
+    .order('updated_at', { ascending: false })
+    .order('id', { ascending: false });
+  if (error || !data) return names;
+
+  const combineName = (first: string | null, last: string | null) =>
+    [first?.trim(), last?.trim()].filter(Boolean).join(' ');
+  for (const row of data) {
+    if (!row.order_id || names.has(row.order_id)) continue;
+    const name = combineName(row.customer_first, row.customer_last)
+      || row.billing_name?.trim()
+      || combineName(row.billing_first, row.billing_last);
+    if (name) names.set(row.order_id, name);
+  }
+  return names;
 }
 
 /** Preserve lifetime metrics when unbounded; period reports only load their comparison window. */
