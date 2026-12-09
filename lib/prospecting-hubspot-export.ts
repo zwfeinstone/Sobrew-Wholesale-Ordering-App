@@ -3,7 +3,7 @@ import { env } from '@/lib/env';
 import { getSupabaseAdmin } from '@/lib/supabase/admin';
 import { hasSampleRequestContact, SAMPLE_CONTACT_REQUIRED } from '@/lib/prospecting-sample-contact';
 import {
-  pushProspectingLeadToHubSpot, syncHubSpotProspectingActivityNote,
+  pushProspectingLeadToHubSpot,
   type HubSpotProspectingLead, type HubSpotProspectingContact, type HubSpotProspectingActivity,
 } from '@/lib/hubspot-prospecting';
 
@@ -87,7 +87,8 @@ export async function pushProspectingHubSpotLeadWithTracking({
           if (activityNoteError) throw activityNoteError;
         }
 
-        const { data: exportActivity, error: exportActivityError } = await supabase
+        // Keep the export audit trail in Sobrew only.
+        const { error: exportActivityError } = await supabase
           .from('prospecting_activities')
           .insert({
             activity_type: 'hubspot_export',
@@ -96,26 +97,8 @@ export async function pushProspectingHubSpotLeadWithTracking({
             created_by: actorId,
             lead_id: lead.id,
             result: 'Exported',
-          })
-          .select('id,lead_id,activity_type,result,body,previous_stage,next_stage,next_follow_up_at,created_at,hubspot_note_id')
-          .single();
-        if (exportActivityError) throw exportActivityError;
-        if (exportActivity && result.companyId && result.dealId && result.contactIds.length) {
-          const exportActivityNoteId = await syncHubSpotProspectingActivityNote({
-            accessToken: env.hubspotAccessToken,
-            activity: exportActivity as HubSpotProspectingActivity,
-            companyId: result.companyId,
-            contactIds: result.contactIds,
-            dealId: result.dealId,
-            ownerEmail,
           });
-          const { error: exportActivityNoteError } = await supabase
-            .from('prospecting_activities')
-            .update({ hubspot_note_id: exportActivityNoteId })
-            .eq('id', exportActivity.id)
-            .eq('lead_id', lead.id);
-          if (exportActivityNoteError) throw exportActivityNoteError;
-        }
+        if (exportActivityError) throw exportActivityError;
 
         const { error: exportedLeadError } = await supabase
           .from('prospecting_leads')
