@@ -210,37 +210,12 @@ export function buildHubSpotProspectingNoteBody(contacts: HubSpotProspectingCont
   return noteBlocks.join('<br><br>');
 }
 
-const PROSPECTING_STAGE_LABELS: Record<string, string> = {
-  converted: 'Converted',
-  follow_up: 'Follow-up Needed',
-  interested: 'Interested',
-  lost: 'Lost',
-  new: 'New',
-  not_a_fit: 'Not a Fit',
-  recycle_try_later: 'Recycle / Try Later',
-  sample_requested: 'Sample Requested',
-  working: 'Working',
-};
-
-const PROSPECTING_ACTIVITY_LABELS: Record<string, string> = {
-  assignment: 'Assignment',
-  call: 'Call',
-  email: 'Email',
-  enrichment: 'Enrichment',
-  hubspot_export: 'HubSpot Export',
-  note: 'Note',
-  stage_change: 'Stage Change',
-};
-
-function prospectingStageLabel(stage?: string | null) {
-  const key = String(stage ?? '').trim();
-  return PROSPECTING_STAGE_LABELS[key] ?? key;
-}
-
-function prospectingActivityLabel(activityType?: string | null) {
-  const key = String(activityType ?? '').trim();
-  return PROSPECTING_ACTIVITY_LABELS[key] ?? (key || 'Activity');
-}
+// These are the only activity types that accept a rep's free-text note.
+const MANUAL_ACTIVITY_LABELS = new Map([
+  ['call', 'Call'],
+  ['email', 'Email'],
+  ['note', 'Note'],
+]);
 
 function validHubSpotTimestamp(value?: string | null) {
   const timestamp = String(value ?? '').trim();
@@ -250,17 +225,10 @@ function validHubSpotTimestamp(value?: string | null) {
 }
 
 export function buildHubSpotActivityNoteBody(activity: HubSpotProspectingActivity) {
-  const parts: string[] = [`<strong>Sobrew ${escapeHubSpotNoteHtml(prospectingActivityLabel(activity.activity_type))}</strong>`];
-  const result = String(activity.result ?? '').trim();
-  if (result) parts.push(`<strong>Result:</strong> ${escapeHubSpotNoteHtml(result)}`);
-  if (activity.previous_stage || activity.next_stage) {
-    parts.push(`<strong>Stage:</strong> ${escapeHubSpotNoteHtml(prospectingStageLabel(activity.previous_stage))} to ${escapeHubSpotNoteHtml(prospectingStageLabel(activity.next_stage))}`);
-  }
-  const followUp = String(activity.next_follow_up_at ?? '').trim();
-  if (followUp) parts.push(`<strong>Next follow-up:</strong> ${escapeHubSpotNoteHtml(followUp.slice(0, 10))}`);
-  const body = String(activity.body ?? '').trim();
-  if (body) parts.push(escapeHubSpotNoteHtml(body).replace(/\n/g, '<br>'));
-  return parts.join('<br>');
+  const label = MANUAL_ACTIVITY_LABELS.get(activity.activity_type ?? '');
+  const body = (activity.body ?? '').trim();
+  if (!label || !body) return null;
+  return `<strong>Sobrew ${label}</strong><br>${escapeHubSpotNoteHtml(body).replace(/\r?\n/g, '<br>')}`;
 }
 
 function escapeHubSpotNoteHtml(value: string) {
@@ -469,7 +437,10 @@ async function upsertHubSpotDeal(options: {
   const existingDealId = String(options.existingDealId ?? '').trim();
   if (existingDealId) {
     await hubSpotRequest<HubSpotObjectResponse>(`/crm/v3/objects/deals/${existingDealId}`, options.accessToken, {
-      body: { properties: options.properties },
+      body: {
+        // Keep the current pipeline, stage, owner, and priority in HubSpot.
+        properties: { dealname: options.properties.dealname },
+      },
       fetchImpl: options.fetchImpl,
       method: 'PATCH',
     });
@@ -605,6 +576,7 @@ async function upsertHubSpotActivityNote(options: {
   ownerId: string;
 }) {
   const body = buildHubSpotActivityNoteBody(options.activity);
+  if (!body) return null;
   const existingNoteId = String(options.activity.hubspot_note_id ?? '').trim();
   if (!existingNoteId) {
     return createHubSpotProspectingNote({
@@ -648,27 +620,6 @@ async function upsertHubSpotActivityNote(options: {
     }
     throw error;
   }
-}
-
-export async function syncHubSpotProspectingActivityNote(options: {
-  accessToken: string;
-  activity: HubSpotProspectingActivity;
-  companyId: string;
-  contactIds: string[];
-  dealId: string;
-  fetchImpl?: FetchLike;
-  ownerEmail?: string | null;
-}) {
-  const ownerId = await lookupHubSpotOwnerIdByEmail(options.accessToken, options.ownerEmail, options.fetchImpl);
-  return upsertHubSpotActivityNote({
-    accessToken: options.accessToken,
-    activity: options.activity,
-    companyId: options.companyId,
-    contactIds: options.contactIds,
-    dealId: options.dealId,
-    fetchImpl: options.fetchImpl,
-    ownerId,
-  });
 }
 
 export async function pushProspectingLeadToHubSpot(options: {
@@ -770,6 +721,7 @@ export async function pushProspectingLeadToHubSpot(options: {
       fetchImpl: options.fetchImpl,
       ownerId,
     });
+    if (!noteId) continue;
     activityNoteIds[activity.id] = noteId;
     await options.onProgress?.({ activityNoteIds: { [activity.id]: noteId } });
   }

@@ -148,24 +148,16 @@ describe('HubSpot prospecting mapping', () => {
     ])).toBe('<strong>Maya Patel</strong><br>Decision maker<br>Likes espresso.<br><br><strong>ops@example.com</strong><br>Use &lt;main&gt; address.');
   });
 
-  it('builds HubSpot note bodies from Sobrew timeline activities', () => {
-    expect(buildHubSpotActivityNoteBody({
-      activity_type: 'call',
-      body: 'lvm and he did not call back',
-      created_at: '2026-08-01T16:15:00.000Z',
-      id: 'activity-1',
-      result: 'Left voicemail',
-    })).toBe('<strong>Sobrew Call</strong><br><strong>Result:</strong> Left voicemail<br>lvm and he did not call back');
-
-    expect(buildHubSpotActivityNoteBody({
-      activity_type: 'enrichment',
-      body: 'Manual single-lead entry created.',
-      id: 'activity-2',
-      next_follow_up_at: '2026-08-01',
-      next_stage: 'sample_requested',
-      previous_stage: 'new',
-      result: 'Manual add',
-    })).toBe('<strong>Sobrew Enrichment</strong><br><strong>Result:</strong> Manual add<br><strong>Stage:</strong> New to Sample Requested<br><strong>Next follow-up:</strong> 2026-08-01<br>Manual single-lead entry created.');
+  it('exports only rep-entered activity text, safely escaped and without workflow metadata', () => {
+    const metadata = { id: 'activity', result: 'Sample requested', previous_stage: 'new', next_stage: 'sample_requested', next_follow_up_at: '2026-08-01' };
+    for (const [activity_type, label] of [['call', 'Call'], ['email', 'Email'], ['note', 'Note']]) {
+      expect(buildHubSpotActivityNoteBody({ ...metadata, activity_type, body: 'Buyer asked for <samples>\r\nCall next week.' }))
+        .toBe(`<strong>Sobrew ${label}</strong><br>Buyer asked for &lt;samples&gt;<br>Call next week.`);
+    }
+    expect(buildHubSpotActivityNoteBody({ ...metadata, activity_type: 'call', body: '   ' })).toBeNull();
+    for (const activity_type of ['enrichment', 'hubspot_export', 'stage_change', 'assignment', 'unknown']) {
+      expect(buildHubSpotActivityNoteBody({ ...metadata, activity_type, body: 'Generated log text' })).toBeNull();
+    }
   });
 
   it('keeps one HubSpot contact per email address', () => {
@@ -209,7 +201,7 @@ describe('HubSpot prospecting push', () => {
 
     const result = await pushProspectingLeadToHubSpot({
       accessToken: 'token',
-      activities: [{ id: 'sample-activity', activity_type: 'call', result: 'Sample requested', next_stage: 'sample_requested' }],
+      activities: [{ id: 'sample-activity', activity_type: 'call', body: 'Buyer asked for samples.', result: 'Sample requested', next_stage: 'sample_requested' }],
       contacts: [{ email: 'buyer@example.com', full_name: 'Sample Buyer', is_primary: true }],
       dealPipeline: 'default', dealStage: 'appointmentscheduled', fetchImpl, lead,
       ownerEmail: ' Thomas@Sobrew.com ',
@@ -352,7 +344,6 @@ describe('HubSpot prospecting push', () => {
       {},
       { id: 'deal-1' },
       { id: 'activity-note-call' },
-      { id: 'activity-note-stage' },
     ]);
 
     const result = await pushProspectingLeadToHubSpot({
@@ -389,10 +380,9 @@ describe('HubSpot prospecting push', () => {
 
     expect(result.activityNoteIds).toEqual({
       'activity-call': 'activity-note-call',
-      'activity-stage': 'activity-note-stage',
     });
     const noteCreates = calls.filter((call) => call.url.endsWith('/crm/v3/objects/notes') && call.method === 'POST');
-    expect(noteCreates).toHaveLength(2);
+    expect(noteCreates).toHaveLength(1);
     expect(noteCreates[0].body).toEqual({
       associations: [
         { to: { id: 'company-1' }, types: [{ associationCategory: 'HUBSPOT_DEFINED', associationTypeId: 190 }] },
@@ -401,24 +391,12 @@ describe('HubSpot prospecting push', () => {
         { to: { id: 'deal-1' }, types: [{ associationCategory: 'HUBSPOT_DEFINED', associationTypeId: 214 }] },
       ],
       properties: {
-        hs_note_body: '<strong>Sobrew Call</strong><br><strong>Result:</strong> Left voicemail<br>lvm and he did not call back',
+        hs_note_body: '<strong>Sobrew Call</strong><br>lvm and he did not call back',
         hs_timestamp: '2026-08-01T16:15:00.000Z',
         hubspot_owner_id: 'owner-1',
       },
     });
-    expect(noteCreates[1].body).toEqual({
-      associations: [
-        { to: { id: 'company-1' }, types: [{ associationCategory: 'HUBSPOT_DEFINED', associationTypeId: 190 }] },
-        { to: { id: 'contact-primary' }, types: [{ associationCategory: 'HUBSPOT_DEFINED', associationTypeId: 202 }] },
-        { to: { id: 'contact-james' }, types: [{ associationCategory: 'HUBSPOT_DEFINED', associationTypeId: 202 }] },
-        { to: { id: 'deal-1' }, types: [{ associationCategory: 'HUBSPOT_DEFINED', associationTypeId: 214 }] },
-      ],
-      properties: {
-        hs_note_body: '<strong>Sobrew Enrichment</strong><br><strong>Result:</strong> Manual add<br><strong>Stage:</strong> New to Sample Requested<br><strong>Next follow-up:</strong> 2026-08-01<br>Manual single-lead entry created.',
-        hs_timestamp: '2026-08-01T16:14:00.000Z',
-        hubspot_owner_id: 'owner-1',
-      },
-    });
+
   });
 
   it('creates and associates every prospecting contact that has an email', async () => {
@@ -518,13 +496,7 @@ describe('HubSpot prospecting push', () => {
     expect(result).toMatchObject({ dealId: 'deal-1', status: 'exported' });
     expect(calls.some((call) => call.url.endsWith('/crm/v3/objects/deals') && call.method === 'POST')).toBe(false);
     expect(calls.find((call) => call.url.endsWith('/crm/v3/objects/deals/deal-1'))?.body).toEqual({
-      properties: {
-        dealname: 'Sobrew Recovery',
-        dealstage: 'appointmentscheduled',
-        hubspot_owner_id: 'owner-1',
-        hs_priority: 'medium',
-        pipeline: 'default',
-      },
+      properties: { dealname: 'Sobrew Recovery' },
     });
     expect(calls.some((call) => call.url.endsWith('/crm/v3/objects/deals/deal-1/associations/companies/company-1/5') && call.method === 'PUT')).toBe(true);
     expect(calls.some((call) => call.url.endsWith('/crm/v3/objects/deals/deal-1/associations/contacts/contact-1/3') && call.method === 'PUT')).toBe(true);

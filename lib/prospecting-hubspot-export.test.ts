@@ -3,11 +3,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const state = vi.hoisted(() => ({
   claimed: true,
   push: vi.fn(),
-  note: vi.fn(),
   writes: [] as Array<{ table: string; operation: string; values: Record<string, unknown>; filters: Record<string, unknown> }>,
 }));
 vi.mock('@/lib/env', () => ({ env: { hubspotAccessToken: 'token', hubspotDealPipeline: 'default', hubspotSampleRequestedDealStage: 'samples' } }));
-vi.mock('@/lib/hubspot-prospecting', () => ({ pushProspectingLeadToHubSpot: state.push, syncHubSpotProspectingActivityNote: state.note }));
+vi.mock('@/lib/hubspot-prospecting', () => ({ pushProspectingLeadToHubSpot: state.push }));
 vi.mock('@/lib/supabase/admin', () => ({ getSupabaseAdmin: () => database }));
 
 import { pushProspectingHubSpotLeadWithTracking } from './prospecting-hubspot-export';
@@ -37,7 +36,7 @@ const input = () => ({
   contacts: [{ full_name: 'Jane', email: 'jane@example.com' }], activities: [], ownerEmail: 'rep@example.com', actorId: null,
 });
 beforeEach(() => {
-  state.claimed = true; state.writes.length = 0; state.push.mockReset(); state.note.mockReset().mockResolvedValue('note-export');
+  state.claimed = true; state.writes.length = 0; state.push.mockReset();
   state.push.mockResolvedValue({ status: 'exported', companyId: 'company-1', contactId: 'contact-1', contactIds: ['contact-1'],
     dealId: 'deal-1', noteId: null, activityNoteIds: {}, message: 'Exported' });
 });
@@ -76,6 +75,9 @@ describe('tracked HubSpot export', () => {
     expect(result.status).toBe('exported');
     expect(state.writes.some(({ values }) => values.hubspot_status === 'exported' && values.hubspot_exported_by === null)).toBe(true);
     expect(state.push.mock.calls[0][0].ownerEmail).toBe('rep@example.com');
+    expect(state.writes.filter(({ table }) => table === 'prospecting_activities')).toEqual([
+      expect.objectContaining({ operation: 'insert', values: expect.objectContaining({ activity_type: 'hubspot_export', result: 'Exported' }) }),
+    ]);
     expect(state.writes.at(-1)?.table).toBe('prospecting_hubspot_push_locks');
   });
 });
