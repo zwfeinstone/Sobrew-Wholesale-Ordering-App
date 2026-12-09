@@ -218,6 +218,15 @@ describe('complete report commerce data', () => {
 });
 
 describe('bounded recent order commerce', () => {
+  it('loads customer-paid Shopify shipping only for the recent order report', async () => {
+    const orders = [order('shopify', { shopify_order_id: '1193', shopify_shipping_collected_cents: 600 })];
+    const database = new CommerceDatabase({ orders, order_items: itemsFor(orders) });
+    const recent = await loadReportCommerce(database.client(), { centerScope: null, recentOrders: { limit: 25 } });
+    const standard = await loadReportCommerce(database.client(), { centerScope: null });
+    expect(recent.orders.data[0]).toMatchObject({ shopify_order_id: '1193', shopify_shipping_collected_cents: 600 });
+    expect(standard.orders.data[0]).not.toHaveProperty('shopify_shipping_collected_cents');
+  });
+
   it('loads only ten eligible orders and their complete items from more than 1,000 historical orders', async () => {
     const orders = Array.from({ length: 1205 }, (_, index) => order(`order-${String(index).padStart(4, '0')}`));
     const database = new CommerceDatabase({ orders, order_items: itemsFor(orders, 6) });

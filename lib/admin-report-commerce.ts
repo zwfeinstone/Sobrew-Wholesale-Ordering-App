@@ -4,6 +4,7 @@ import { compareRecentReportOrders, recentOrderMergeOffset } from '@/lib/recent-
 import { fetchAllByIds, fetchAllPages } from '@/lib/supabase/pagination';
 
 export const REPORT_ORDER_SELECT = 'id,center_id,status,subtotal_cents,shipping_cost_cents,processing_fee_cents,donation_cogs_cents,created_at,shipped_at';
+const RECENT_REPORT_ORDER_SELECT = `${REPORT_ORDER_SELECT},shopify_order_id,shopify_shipping_collected_cents`;
 export const REPORT_ORDER_ITEM_SELECT = 'id,order_id,product_id,product_name_snapshot,qty,unit_price_cents,line_total_cents,shipping_boxes_used,cogs_material_cents,cogs_labor_cents,cogs_fixed_cents,cogs_tape_cents,cogs_shipping_label_cents,cogs_branding_label_cents,cogs_fixed_other_cents,cogs_product_cents,cogs_shipping_cents,cogs_processing_fee_cents,cogs_donation_cents,cogs_total_cents,cogs_unit_cents,cogs_source,cogs_estimated,cogs_snapshot_at';
 
 type RecentOrders = { limit: number; page?: number; centerId?: string; productId?: string; start?: string; endExclusive?: string; error?: string };
@@ -23,7 +24,7 @@ async function loadRecentReportOrders(
   // PostgREST cannot order by coalesce, so page an exact merge of two streams.
   const streamQuery = (legacy: boolean, count = false) => {
     let query = supabase.from('orders')
-      .select(`${REPORT_ORDER_SELECT},order_items!inner(id)`, count ? { count: 'exact', head: true } : undefined)
+      .select(`${RECENT_REPORT_ORDER_SELECT},order_items!inner(id)`, count ? { count: 'exact', head: true } : undefined)
       .neq('order_kind', 'prospecting_sample')
       .eq('status', 'Shipped')
       .gt('order_items.qty', 0)

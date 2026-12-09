@@ -4431,7 +4431,7 @@ export default async function AdminReportsPage(
           <SectionHeading
             eyebrow="Recent Order GPM"
             title="Shipped orders"
-            subtitle="Gross profit margin is revenue minus product, shipping, processing, and donation COGS, shown in dollars and as a percent of revenue."
+            subtitle="Revenue includes Shopify shipping collected, but excludes sales tax. Margin still deducts carrier costs, product costs, processing, and donations. Product filters allocate shipping revenue across the order."
           />
           {recentOrderPage.error ? (
             <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm font-semibold text-rose-800">{recentOrderPage.error}</p>

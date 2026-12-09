@@ -13,6 +13,8 @@ export type ProfitabilityOrderRow = {
   shipping_cost_cents?: number | string | null;
   created_at: string | null;
   shipped_at?: string | null;
+  shopify_order_id?: string | null;
+  shopify_shipping_collected_cents?: number | string | null;
 };
 
 export type ProfitabilityOrderItemRow = {
@@ -726,10 +728,17 @@ export function buildRecentOrderGpmRows({
   const centerById = new Map(centers.map((center) => [center.id, center]));
   const orderById = new Map(orders.map((order) => [order.id, order]));
   const grouped = new Map<string, NormalizedLine[]>();
+  const orderBases = new Map<string, { revenueCents: number; units: number }>();
 
   for (const line of normalizeLines({ orderItems, orders, products, productionRuns })) {
     if (centerId && line.centerId !== centerId) continue;
-    if (productId && line.productId !== productId) continue;
+    if (productId) {
+      const base = orderBases.get(line.orderId) ?? { revenueCents: 0, units: 0 };
+      base.revenueCents += Math.max(0, line.revenueCents);
+      base.units += line.qty;
+      orderBases.set(line.orderId, base);
+      if (line.productId !== productId) continue;
+    }
     const group = grouped.get(line.orderId) ?? [];
     group.push(line);
     grouped.set(line.orderId, group);
@@ -739,14 +748,24 @@ export function buildRecentOrderGpmRows({
     .map(([orderId, lines]) => {
       const order = orderById.get(orderId);
       const totals = totalsForLines(lines);
+      // Customer-paid shipping is order revenue, not an offset to carrier COGS.
+      const shippingCollectedCents = order?.shopify_order_id
+        ? Math.max(0, numericValue(order.shopify_shipping_collected_cents))
+        : 0;
+      const base = orderBases.get(orderId);
+      const share = !base ? 1 : base.revenueCents > 0
+        ? lines.reduce((sum, line) => sum + Math.max(0, line.revenueCents), 0) / base.revenueCents
+        : totals.unitsSold / (base.units || 1);
+      const revenueCents = totals.revenueCents + Math.round(shippingCollectedCents * share);
+      const grossProfitCents = revenueCents - totals.totalCogsCents;
       return {
         id: orderId,
         centerName: centerName(centerById.get(order?.center_id ?? '')),
         orderDate: validDate(order?.shipped_at) ?? validDate(order?.created_at) ?? lines[0]?.date ?? new Date(0),
-        revenueCents: totals.revenueCents,
+        revenueCents,
         totalCogsCents: totals.totalCogsCents,
-        grossProfitCents: totals.grossProfitCents,
-        marginPercent: totals.marginPercent,
+        grossProfitCents,
+        marginPercent: percent(grossProfitCents, revenueCents),
         lineCount: lines.length,
         snapshotLineCount: totals.snapshotLineCount,
         estimatedLineCount: totals.estimatedLineCount,
