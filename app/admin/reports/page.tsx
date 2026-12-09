@@ -2,7 +2,7 @@ import { createPagePerformance } from '@/lib/page-performance';
 import { PagePerformanceMarker } from '@/components/page-performance';
 import DetailRowLimitNotice from '@/components/report-detail-pagination';
 import { fetchAllPages, fetchAllByIds } from '@/lib/supabase/pagination';
-import { loadReportCommerce } from '@/lib/admin-report-commerce';
+import { loadRecentOrderPurchaserNames, loadReportCommerce } from '@/lib/admin-report-commerce';
 import { loadReportSalesReps } from '@/lib/admin-report-lookups';
 import { createReportDataCache } from '@/lib/admin-report-cache';
 import { loadReportProductionRuns } from '@/lib/admin-report-preload';
@@ -3825,13 +3825,15 @@ export default async function AdminReportsPage(
       salaryPayments: laborPaidSalaryPayments,
     })
     : [];
+  const recentOrders = (ordersResult.data ?? []) as ProfitabilityOrderRow[];
   const recentOrderGpmRows = activeReport === 'recent_order_gpm'
     ? buildRecentOrderGpmRows({
       centerId,
       centers,
       limit: RECENT_ORDER_GPM_PAGE_SIZE,
       orderItems: (orderItemsResult.data ?? []) as ProfitabilityOrderItemRow[],
-      orders: (ordersResult.data ?? []) as ProfitabilityOrderRow[],
+      orders: recentOrders,
+      purchaserNames: await loadRecentOrderPurchaserNames(getSupabaseAdmin(), recentOrders),
       productId,
       products,
       productionRuns: productionRunsResult.error ? [] : ((productionRunsResult.data ?? []) as any[]),

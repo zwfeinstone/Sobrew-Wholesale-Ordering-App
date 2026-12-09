@@ -13,6 +13,7 @@ export type ProfitabilityOrderRow = {
   shipping_cost_cents?: number | string | null;
   created_at: string | null;
   shipped_at?: string | null;
+  shipping_name?: string | null;
   shopify_order_id?: string | null;
   shopify_shipping_collected_cents?: number | string | null;
 };
@@ -715,6 +716,7 @@ export function buildRecentOrderGpmRows({
   productId,
   products,
   productionRuns,
+  purchaserNames,
 }: {
   centerId?: string;
   centers: CenterRow[];
@@ -724,6 +726,7 @@ export function buildRecentOrderGpmRows({
   productId?: string;
   products: ProductRow[];
   productionRuns: ProductionRunRow[];
+  purchaserNames?: ReadonlyMap<string, string>;
 }): RecentOrderGpmRow[] {
   const centerById = new Map(centers.map((center) => [center.id, center]));
   const orderById = new Map(orders.map((order) => [order.id, order]));
@@ -760,7 +763,10 @@ export function buildRecentOrderGpmRows({
       const grossProfitCents = revenueCents - totals.totalCogsCents;
       return {
         id: orderId,
-        centerName: centerName(centerById.get(order?.center_id ?? '')),
+        centerName: centerById.get(order?.center_id ?? '')?.name?.trim()
+          || purchaserNames?.get(orderId)?.trim()
+          || order?.shipping_name?.trim()
+          || 'Customer name unavailable',
         orderDate: validDate(order?.shipped_at) ?? validDate(order?.created_at) ?? lines[0]?.date ?? new Date(0),
         revenueCents,
         totalCogsCents: totals.totalCogsCents,

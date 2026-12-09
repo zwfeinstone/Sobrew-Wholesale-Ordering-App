@@ -280,6 +280,25 @@ describe('margin leak ranking', () => {
 });
 
 describe('recent order GPM rows', () => {
+  it('keeps center names and prefers the buyer over the shipping recipient for retail orders', () => {
+    const date = '2026-12-08T12:00:00.000Z';
+    const orders = [
+      { ...shippedOrder('wholesale', date), shipping_name: 'Receiving Desk' },
+      { ...shippedOrder('retail', date), center_id: null, shopify_order_id: '1200', shipping_name: 'Gift Recipient' },
+      { ...shippedOrder('legacy', date), center_id: null, shipping_name: ' Order Contact ' },
+      { ...shippedOrder('missing', date), center_id: null, shipping_name: ' ' },
+    ];
+    const orderItems = orders.map(({ id }) =>
+      shippedLine({ grossProfitCents: 500, id, orderId: id, productId: 'coffee', productName: 'Coffee', revenueCents: 1500 }));
+    const rows = buildRecentOrderGpmRows({
+      centers: [{ id: 'center-1', name: 'Test Center' }], orderItems, orders, products: [], productionRuns: [],
+      purchaserNames: new Map([['wholesale', 'Buyer'], ['retail', 'Shopify Buyer']]),
+    });
+    expect(Object.fromEntries(rows.map(({ id, centerName }) => [id, centerName]))).toEqual({
+      wholesale: 'Test Center', retail: 'Shopify Buyer', legacy: 'Order Contact', missing: 'Customer name unavailable',
+    });
+  });
+
   it('adds Shopify shipping revenue once, excludes tax, and keeps carrier COGS unchanged', () => {
     const date = '2026-12-08T12:00:00.000Z';
     const orders = [

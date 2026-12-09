@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { describe, expect, it } from 'vitest';
-import { loadReportCommerce } from './admin-report-commerce';
+import { describe, expect, it, vi } from 'vitest';
+import { loadRecentOrderPurchaserNames, loadReportCommerce } from './admin-report-commerce';
 import type { Database } from './supabase/schema';
 import { buildRecentOrderGpmRows } from './profitability-reporting';
 
@@ -219,11 +219,11 @@ describe('complete report commerce data', () => {
 
 describe('bounded recent order commerce', () => {
   it('loads customer-paid Shopify shipping only for the recent order report', async () => {
-    const orders = [order('shopify', { shopify_order_id: '1193', shopify_shipping_collected_cents: 600 })];
+    const orders = [order('shopify', { shopify_order_id: '1193', shopify_shipping_collected_cents: 600, shipping_name: 'Test Contact' })];
     const database = new CommerceDatabase({ orders, order_items: itemsFor(orders) });
     const recent = await loadReportCommerce(database.client(), { centerScope: null, recentOrders: { limit: 25 } });
     const standard = await loadReportCommerce(database.client(), { centerScope: null });
-    expect(recent.orders.data[0]).toMatchObject({ shopify_order_id: '1193', shopify_shipping_collected_cents: 600 });
+    expect(recent.orders.data[0]).toMatchObject({ shopify_order_id: '1193', shopify_shipping_collected_cents: 600, shipping_name: 'Test Contact' });
     expect(standard.orders.data[0]).not.toHaveProperty('shopify_shipping_collected_cents');
   });
 
@@ -385,5 +385,39 @@ describe('paginated shipped order commerce', () => {
     expect(result.recentPage).toEqual({ total: 2, page: 2 });
     expect(result.orders.data.map(({ id }) => id)).toEqual(['at-start']);
     expect(result.orderItems.data).toHaveLength(2);
+  });
+});
+
+describe('recent order buyer names', () => {
+  it('reads only name fields for visible non-center Shopify orders and prefers buyer over billing', async () => {
+    const from = vi.fn();
+    const select = vi.fn();
+    const filterIds = vi.fn();
+    const eq = vi.fn();
+    const order = vi.fn();
+    from.mockReturnValue({ select });
+    select.mockReturnValue({ in: filterIds });
+    filterIds.mockReturnValue({ eq });
+    eq.mockReturnValue({ order });
+    order.mockReturnValueOnce({ order }).mockResolvedValueOnce({
+      data: [
+        { order_id: 'retail', customer_first: ' Buyer ', customer_last: ' Name ', billing_name: 'Billing Name' },
+        { order_id: 'retail', customer_first: 'Older', customer_last: 'Name' },
+        { order_id: 'legacy', customer_first: null, customer_last: null, billing_first: 'Billing', billing_last: 'Fallback' },
+      ],
+      error: null,
+    });
+    const admin = { from } as unknown as SupabaseClient<Database>;
+    const names = await loadRecentOrderPurchaserNames(admin, [
+      { id: 'retail', center_id: null, shopify_order_id: '1200' },
+      { id: 'legacy', center_id: null, shopify_order_id: '1199' },
+      { id: 'center', center_id: 'known', shopify_order_id: '1198' },
+      { id: 'portal', center_id: null },
+    ]);
+    expect(from).toHaveBeenCalledWith('shopify_order_imports');
+    expect(select.mock.calls[0][0].split(',')).not.toContain('payload');
+    expect(filterIds).toHaveBeenCalledWith('order_id', ['retail', 'legacy']);
+    expect(eq).toHaveBeenCalledWith('status', 'imported');
+    expect(Object.fromEntries(names)).toEqual({ retail: 'Buyer Name', legacy: 'Billing Fallback' });
   });
 });
