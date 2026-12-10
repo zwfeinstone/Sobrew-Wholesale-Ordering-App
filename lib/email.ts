@@ -751,13 +751,44 @@ export function buildCustomerOrderEmailContent(payload: OrderEmailPayload) {
   return { html, text };
 }
 
-export async function sendCustomerWelcomeEmail(payload: WelcomeEmailPayload): Promise<SendEmailResult> {
+export async function sendCustomerWelcomeEmail(
+  payload: WelcomeEmailPayload,
+  { customerOnly = false } = {},
+): Promise<SendEmailResult> {
   return deliverEmail('Customer welcome email', {
     ...buildCustomerWelcomeEmailContent(payload),
     to: payload.email,
-    cc: WELCOME_EMAIL_CC,
+    cc: customerOnly ? undefined : WELCOME_EMAIL_CC,
     subject: 'Welcome to Sobrew Wholesale Ordering',
   }, { idempotencyKey: `customer-welcome/${randomUUID()}`, retryTransientErrors: true });
+}
+
+export async function sendCustomerCreatedNotice(payload: {
+  centerId: string;
+  centerName: string;
+  assignedRepEmail?: string | null;
+  customerEmail: string;
+  welcomeAccepted: boolean;
+}): Promise<SendEmailResult> {
+  const rep = payload.assignedRepEmail?.trim().toLowerCase();
+  const customer = payload.customerEmail.trim().toLowerCase();
+  const recipients = [...new Set([
+    'zach@sobrew.com',
+    ...(rep && /^[a-z0-9._+-]+@sobrew\.com$/.test(rep) ? [rep] : []),
+  ])].filter((email) => email !== customer);
+  if (!recipients.length) return { ok: true };
+
+  const url = `${PORTAL_URL}/admin/users/${encodeURIComponent(payload.centerId)}`;
+  const status = payload.welcomeAccepted
+    ? 'The customer welcome email was sent.'
+    : 'The customer welcome email could not be sent. Check the customer record before following up.';
+  // Never reuse the customer template: this internal notice contains no credentials.
+  return deliverEmail('Internal customer created notice', {
+    to: recipients,
+    subject: 'New Sobrew customer account',
+    text: `A customer account was created for ${payload.centerName}.\n\n${status}\n\nOpen the customer record: ${url}`,
+    html: `<p>A customer account was created for <strong>${escapeHtml(payload.centerName)}</strong>.</p><p>${status}</p><p><a href="${url}">Open the customer record</a></p>`,
+  }, { idempotencyKey: `customer-created-notice/${payload.centerId}`, retryTransientErrors: true });
 }
 
 export async function sendAdminNotificationEmail(payload: OrderEmailPayload) {

@@ -8,12 +8,13 @@ const mocks = vi.hoisted(() => ({
   audit: vi.fn(),
   sync: vi.fn(),
   welcome: vi.fn(),
+  notice: vi.fn(),
 }));
 vi.mock('@/lib/supabase/admin', () => ({ supabaseAdmin: { from: mocks.from, auth: { admin: { createUser: mocks.createUser, deleteUser: mocks.deleteUser } } } }));
 vi.mock('@/lib/admin-permissions', () => ({ requireAdminSectionEdit: mocks.authorize }));
 vi.mock('@/lib/admin-audit', () => ({ recordAdminAuditLog: mocks.audit }));
 vi.mock('@/lib/quickbooks', () => ({ createQuickBooksCustomerFromPortalCenter: mocks.sync }));
-vi.mock('@/lib/email', () => ({ sendCustomerWelcomeEmail: mocks.welcome }));
+vi.mock('@/lib/email', () => ({ sendCustomerWelcomeEmail: mocks.welcome, sendCustomerCreatedNotice: mocks.notice }));
 
 import { POST } from '@/app/api/admin/users/new/route';
 
@@ -38,7 +39,8 @@ beforeEach(() => {
   failTable = null;
   vi.spyOn(console, 'error').mockImplementation(() => {});
   vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('Unexpected network request')));
-  mocks.authorize.mockResolvedValue({ profile: { id: 'admin-1' }, isOwner: false });
+  mocks.authorize.mockResolvedValue({ profile: { id: 'admin-1', email: 'thomas@sobrew.com' }, isOwner: false });
+  mocks.notice.mockResolvedValue({ ok: true });
   mocks.createUser.mockImplementation(async () => { events.push('auth'); return { data: { user: { id: 'user-1' } }, error: null }; });
   mocks.deleteUser.mockResolvedValue({ error: null });
   mocks.audit.mockImplementation(async () => { events.push('audit'); });
@@ -80,7 +82,7 @@ describe('new customer creation', () => {
     const response = await POST(request({ password }));
     expect(response.headers.get('location')).toContain('success=center_created');
     expect(mocks.createUser).toHaveBeenCalledWith({ email: 'buyer@example.com', password, email_confirm: true });
-    expect(mocks.welcome).toHaveBeenCalledWith(expect.objectContaining({ password }));
+    expect(mocks.welcome).toHaveBeenCalledWith(expect.objectContaining({ password }), { customerOnly: true });
   });
 
   it.each<Record<string, string>>([
@@ -108,7 +110,7 @@ describe('new customer creation', () => {
     expect(operations.some((row) => row.table === 'user_products' || row.table === 'user_product_prices')).toBe(false);
     expect(mocks.createUser).toHaveBeenCalledWith({ email: 'buyer@example.com', password: 'test-password-123', email_confirm: true });
     expect(mocks.sync).toHaveBeenCalledExactlyOnceWith('center-1');
-    expect(mocks.welcome).toHaveBeenCalledWith({ centerName: 'New Customer', email: 'buyer@example.com', fullName: 'Buyer', password: 'test-password-123' });
+    expect(mocks.welcome).toHaveBeenCalledWith({ centerName: 'New Customer', email: 'buyer@example.com', fullName: 'Buyer', password: 'test-password-123' }, { customerOnly: true });
     expect(operations.find((row) => row.table === 'admin_center_assignments')?.values).toMatchObject({ center_id: 'center-1', profile_id: 'admin-1' });
     expect(operations.find((row) => row.table === 'center_sales_assignments')?.values).toMatchObject({ center_id: 'center-1', sales_profile_id: 'admin-1' });
   });
@@ -154,7 +156,7 @@ describe('new customer creation', () => {
     await POST(request({ billing_email_cc: ' AP@Example.com; finance@example.org\nAP@example.com, bookkeeper@example.net ' }));
     expect(operations.find((row) => row.table === 'centers' && row.operation === 'insert')?.values).toMatchObject({ billing_email_cc: ['ap@example.com', 'finance@example.org', 'bookkeeper@example.net'], billing_email_cc_reviewed_at: expect.any(String) });
     expect(mocks.sync).toHaveBeenCalledExactlyOnceWith('center-1');
-    expect(mocks.welcome).toHaveBeenCalledExactlyOnceWith({ centerName: 'New Customer', email: 'buyer@example.com', fullName: 'Buyer', password: 'test-password-123' });
+    expect(mocks.welcome).toHaveBeenCalledExactlyOnceWith({ centerName: 'New Customer', email: 'buyer@example.com', fullName: 'Buyer', password: 'test-password-123' }, { customerOnly: true });
   });
 
   it.each([
@@ -178,7 +180,7 @@ describe('new customer creation', () => {
     expect(response.headers.get('location')).toContain('/admin/users/center-1?success=center_created&quickbooks=pending');
     expect(operations.find((row) => row.table === 'centers' && row.operation === 'insert')?.values).toMatchObject({ billing_email_cc: ['ap@example.com', 'finance@example.org'] });
     expect(operations.some((row) => row.operation === 'delete')).toBe(false);
-    expect(mocks.welcome).toHaveBeenCalledExactlyOnceWith({ centerName: 'New Customer', email: 'buyer@example.com', fullName: 'Buyer', password: 'test-password-123' });
+    expect(mocks.welcome).toHaveBeenCalledExactlyOnceWith({ centerName: 'New Customer', email: 'buyer@example.com', fullName: 'Buyer', password: 'test-password-123' }, { customerOnly: true });
   });
 
   it('never creates a login or sends email if the delivery address cannot be persisted', async () => {
@@ -242,6 +244,27 @@ describe('new customer creation', () => {
     mocks.welcome.mockResolvedValue({ ok: false });
     const response = await POST(request());
     expect(response.headers.get('location')).toContain('/admin/users/center-1?success=center_created&warning=welcome_email_failed&quickbooks=pending');
+  });
+
+  it('notifies the assigned rep once without passing the password', async () => {
+    await POST(request());
+    expect(mocks.notice).toHaveBeenCalledExactlyOnceWith({
+      centerId: 'center-1', centerName: 'New Customer', assignedRepEmail: 'thomas@sobrew.com',
+      customerEmail: 'buyer@example.com', welcomeAccepted: true,
+    });
+  });
+
+  it('reports the internal notice failure separately and keeps the new account', async () => {
+    mocks.notice.mockResolvedValue({ ok: false });
+    const response = await POST(request());
+    expect(response.headers.get('location')).toContain('success=center_created&staff_notice=failed');
+    expect(mocks.deleteUser).not.toHaveBeenCalled();
+  });
+
+  it('does not tell the rep the welcome was sent if the provider rejected it', async () => {
+    mocks.welcome.mockResolvedValue({ ok: false });
+    await POST(request());
+    expect(mocks.notice).toHaveBeenCalledWith(expect.objectContaining({ welcomeAccepted: false }));
   });
 
   it('checks creation permission before reading or writing customer data', async () => {

@@ -479,6 +479,7 @@ export default async function UserDetailPage(
         {success === 'location_saved' ? <div className="card text-sm text-green-700">Delivery location updated.</div> : null}
         {success === 'location_removed' ? <div className="card text-sm text-green-700">Delivery location removed.</div> : null}
         {warning === 'welcome_email_failed' ? <div className="card text-sm text-amber-700">The login was created, but the welcome email could not be sent. Send the login details manually.</div> : null}
+        {searchParams?.staff_notice === 'failed' ? <div className="card text-sm text-amber-700" role="alert">The center was created, but the internal customer notification could not be sent.</div> : null}
         {error ? <div className="card text-sm text-red-700">{adminActionErrorMessage(error)}</div> : null}
 
 

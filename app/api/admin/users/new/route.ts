@@ -2,7 +2,7 @@ import { supabaseAdmin } from '@/lib/supabase/admin';
 import { requireAdminSectionEdit } from '@/lib/admin-permissions';
 import { recordAdminAuditLog } from '@/lib/admin-audit';
 import { parseBillingEmail, parseBillingEmailCc } from '@/lib/billing-email';
-import { sendCustomerWelcomeEmail } from '@/lib/email';
+import { sendCustomerCreatedNotice, sendCustomerWelcomeEmail } from '@/lib/email';
 import { customerAddressError, normalizeCustomerAddress } from '@/lib/customer-address';
 import { createQuickBooksCustomerFromPortalCenter } from '@/lib/quickbooks';
 import { toCents } from '@/lib/utils';
@@ -178,9 +178,17 @@ export async function POST(request: Request) {
     email,
     fullName: full_name,
     password,
+  }, { customerOnly: true });
+  const noticeResult = await sendCustomerCreatedNotice({
+    centerId: center.id,
+    centerName,
+    assignedRepEmail: creatorIsSalesRep ? adminProfile.email : null,
+    customerEmail: email,
+    welcomeAccepted: welcomeResult.ok,
   });
   const destination = new URL(`/admin/users/${center.id}?success=center_created`, request.url);
   if (!welcomeResult.ok) destination.searchParams.set('warning', 'welcome_email_failed');
   if (quickBooksPending) destination.searchParams.set('quickbooks', 'pending');
+  if (!noticeResult.ok) destination.searchParams.set('staff_notice', 'failed');
   return NextResponse.redirect(destination, 303);
 }
