@@ -8,6 +8,7 @@ import {
   loadAdminOrderCcByCenter,
   sendAdminNotificationEmail,
   sendCustomerWelcomeEmail,
+  sendCustomerCreatedNotice,
   sendInvoicePdfEmail,
   sendOrderEmail,
   sendOrderEmails,
@@ -151,6 +152,38 @@ describe('email delivery acceptance', () => {
       to: ['ZACH@SOBREW.COM'],
       cc: ['ap@example.com'],
     }));
+  });
+
+  it('keeps new customer credentials out of the staff notice and sends the welcome only to the customer', async () => {
+    const password = 'test-only-unique-credential';
+    const customerEmail = 'buyer@example.com';
+    await sendCustomerWelcomeEmail({ email: customerEmail, password }, { customerOnly: true });
+    await sendCustomerCreatedNotice({
+      centerId: 'center-1', centerName: 'Test <Center>', assignedRepEmail: ' THOMAS@sobrew.com ',
+      customerEmail, welcomeAccepted: true,
+    });
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send.mock.calls[0][0]).toMatchObject({
+      to: [customerEmail], cc: undefined, text: expect.stringContaining(password),
+    });
+    expect(send.mock.calls[1][0]).toMatchObject({
+      to: ['zach@sobrew.com', 'thomas@sobrew.com'], cc: undefined,
+      html: expect.stringContaining('Test &lt;Center&gt;'),
+    });
+    expect(JSON.stringify(send.mock.calls[1])).not.toContain(password);
+    expect(JSON.stringify(send.mock.calls[1])).not.toContain(customerEmail);
+    expect(JSON.stringify(send.mock.calls[1])).not.toContain('haskins@sobrew.com');
+  });
+
+  it('never sends the internal notice to an external or duplicate customer address', async () => {
+    const payload = { centerId: 'center-1', centerName: 'Test', customerEmail: 'thomas@sobrew.com', welcomeAccepted: false };
+    for (const assignedRepEmail of ['outside@example.com', 'thomas@sobrew.com']) {
+      await sendCustomerCreatedNotice({ ...payload, assignedRepEmail });
+    }
+    for (const [message] of send.mock.calls) {
+      expect(message.to).toEqual(['zach@sobrew.com']);
+      expect(message.text).toContain('could not be sent');
+    }
   });
 
   it('rejects empty recipients without invoking the provider', async () => {
