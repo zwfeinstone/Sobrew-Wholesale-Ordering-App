@@ -303,23 +303,25 @@ describe('payroll navigation and access', () => {
 });
 
 describe('unified payroll payment queue', () => {
-  it('combines each employee’s unpaid pay into one action and batches only ready employees', async () => {
+  it('records wages, incentives and salary without including the monthly commission balance', async () => {
     state.client = supabaseReadStub({ tables: commissionFixture() }).client;
     const markup = await page();
     const run = elementWithId(markup, 'pay-run');
     const casey = payrollPerson(markup, 'Casey Diaz');
     const morgan = payrollPerson(markup, 'Morgan Lee');
-    expect(plainText(casey)).toContain('Hourly $30.00 Incentives $100.00 Salary $0.00 Commission $125.00');
-    expect(plainText(casey)).toContain('$255.00');
+    expect(plainText(casey)).toContain('Hourly $30.00 Incentives $100.00 Salary $0.00');
+    expect(plainText(casey)).toContain('$130.00');
+    expect(plainText(casey)).not.toContain('$125.00');
+    expect(plainText(monthlyCommissionSection(markup))).toContain('$125.00');
     expect(enabledMutationButtons(casey)).toEqual(['Record paid']);
     expect(paymentSnapshots(casey)).toEqual([{
       profileId: 'casey', entryIds: ['casey-approved'], spiffIds: ['casey-spiff'],
-      wagesCents: 3000, spiffCents: 10000, salaryCents: 0, commissionCents: 12500,
-      payrollMonth: '2026-08-01', commissionMonth: '2026-08-01',
+      wagesCents: 3000, spiffCents: 10000, salaryCents: 0, commissionCents: 0,
+      payrollMonth: '2026-08-01',
     }]);
-    expect(paymentSnapshots(morgan)[0]).toMatchObject({ salaryCents: 300000, commissionCents: 99000, payrollMonth: '2026-08-01' });
+    expect(paymentSnapshots(morgan)[0]).toMatchObject({ salaryCents: 300000, commissionCents: 0, payrollMonth: '2026-08-01' });
     expect(paymentSnapshots(run).map((row) => row.profileId)).toEqual(['casey', 'morgan']);
-    expect(plainText(run)).toContain('Record 2 payments · $4,245.00');
+    expect(plainText(run)).toContain('Record 2 payments · $3,130.00');
     expect(enabledMutationButtons(payrollPerson(markup, 'Alex Baker'))).toEqual(['Approve shifts', 'Approve']);
     expect(plainText(payrollPerson(markup, 'Alex Baker'))).toContain('Correction request: Please check the lunch punch.');
   });
@@ -417,7 +419,7 @@ describe('unified payroll payment queue', () => {
     expect(casey).toMatchObject({ wagesCents: 3000, spiffCents: 10000, commissionCents: 0 });
     expect(casey).not.toHaveProperty('commissionMonth');
     expect(paymentSnapshots(run).some((row) => row.profileId === 'morgan')).toBe(true);
-    expect(plainText(payrollPerson(run, 'Casey Diaz'))).toContain('Commission held: Approve or lock');
+    expect(plainText(payrollPerson(run, 'Casey Diaz'))).not.toContain('Commission held:');
     expect(enabledMutationButtons(payrollPerson(run, 'Casey Diaz'))).toContain('Record paid');
   });
 
@@ -437,7 +439,7 @@ describe('unified payroll payment queue', () => {
     expect(paymentSnapshots(elementWithId(markup, 'pay-run')).map((row) => row.profileId)).toEqual(['morgan']);
   });
 
-  it.each(['profiles', 'admin_time_settings', 'admin_salary_payroll_payments', 'admin_weekly_sales_spiffs', 'order_commission_snapshots'])('withholds totals and payment actions if %s cannot load completely', async (table) => {
+  it.each(['profiles', 'admin_time_settings', 'admin_salary_payroll_payments', 'admin_weekly_sales_spiffs'])('withholds totals and payment actions if %s cannot load completely', async (table) => {
     state.client = supabaseReadStub({ tables: commissionFixture(), fail: (read) => read.table === table ? 'Unavailable payroll source' : undefined }).client;
     const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     try {
@@ -449,6 +451,18 @@ describe('unified payroll payment queue', () => {
     } finally {
       log.mockRestore();
     }
+  });
+
+  it('keeps weekly pay available when the separate commission lookup fails', async () => {
+    state.client = supabaseReadStub({ tables: commissionFixture(),
+      fail: (read) => read.table === 'order_commission_snapshots' ? 'Unavailable commission source' : undefined }).client;
+    const markup = await page();
+    const run = elementWithId(markup, 'pay-run');
+    expect(plainText(run)).not.toContain('Pay run total Unavailable');
+    expect(paymentSnapshots(run).find((row) => row.profileId === 'casey')).toMatchObject({
+      wagesCents: 3000, spiffCents: 10000, commissionCents: 0,
+    });
+    expect(plainText(monthlyCommissionSection(markup))).toContain('Monthly commissions could not be loaded.');
   });
 
   it('does not require a second week-completion action after employee payments are recorded', async () => {

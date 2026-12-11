@@ -17,6 +17,12 @@ export async function recordPayrollPayments(formData: FormData) {
     returnUrl.searchParams.set('error', 'payroll_payment_invalid');
     redirect(`${returnUrl.pathname}${returnUrl.search}${returnUrl.hash}`);
   }
+  // Stale pages may still submit a combined payment. Reject before writing
+  // anything rather than silently recording a different amount than reviewed.
+  if (snapshots.some((row) => row.commissionCents > 0 || row.commissionMonth !== undefined)) {
+    returnUrl.searchParams.set('error', 'payroll_commission_separate');
+    redirect(`${returnUrl.pathname}${returnUrl.search}${returnUrl.hash}`);
+  }
   const result = await recordReviewedPayrollPayments({ snapshots,
     startInput: String(formData.get('lock_start') ?? ''), endInput: String(formData.get('lock_end') ?? ''),
     actorProfileId: current.profile.id, supabase: getSupabaseAdmin(),
