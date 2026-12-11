@@ -9,16 +9,16 @@ type Call = { kind: 'approve' | 'payment'; status: 'pending' | 'complete'; field
 
 function makeRows(): PayrollRunRow[] {
   const base = {
-    overtimeMinutes: 0, overtimePremiumCents: 0, salaryCents: 0, commissionCents: 0,
+    overtimeMinutes: 0, overtimePremiumCents: 0, salaryCents: 0,
     spiffCents: 0, paid: false, approvalCount: 0, openCount: 0, openBreakCount: 0,
     heldSpiffCount: 0, ready: false,
   };
   return [
     {
       ...base, id: 'alex', name: 'Alex Submitted', minutes: 2400, shiftCount: 2,
-      wagesCents: 80000, spiffCents: 7500, salaryCents: 200000, commissionCents: 12500,
-      totalCents: 300000, approvalCount: 2,
-      snapshot: { profileId: 'alex', entryIds: ['alex-shift-1', 'alex-shift-2'], spiffIds: ['alex-incentive-1'], wagesCents: 80000, spiffCents: 7500, salaryCents: 200000, commissionCents: 12500, payrollMonth: '2026-10-01', commissionMonth: '2026-10-01' },
+      wagesCents: 80000, spiffCents: 7500, salaryCents: 200000,
+      totalCents: 287500, approvalCount: 2,
+      snapshot: { profileId: 'alex', entryIds: ['alex-shift-1', 'alex-shift-2'], spiffIds: ['alex-incentive-1'], wagesCents: 80000, spiffCents: 7500, salaryCents: 200000, commissionCents: 0, payrollMonth: '2026-10-01' },
       shifts: <p>Two submitted shifts · 40.00 hours · $800.00 hourly + $75.00 incentives.</p>,
     },
     {
@@ -74,7 +74,7 @@ function Fixture() {
     } else {
       const ids = new Set(paymentRows!.map((row) => row.profileId));
       setRows((current) => current.map((row) => row.id && ids.has(row.id)
-        ? { ...row, wagesCents: 0, spiffCents: 0, salaryCents: 0, commissionCents: 0, totalCents: 0, ready: false, paid: true }
+        ? { ...row, wagesCents: 0, spiffCents: 0, salaryCents: 0, totalCents: 0, ready: false, paid: true }
         : row));
     }
     setCalls((current) => current.map((item) => item === call ? { ...item, status: 'complete' } : item));
@@ -89,7 +89,7 @@ function Fixture() {
       <button type="button" className="btn-secondary" aria-pressed={hold} disabled={waiting} onClick={() => { nextHold.current = !hold; setHold(!hold); }}>{hold ? 'Next action will wait' : 'Hold next action'}</button>
       <button type="button" className="btn-secondary" disabled={!waiting} onClick={() => release.current?.()}>Release held action</button>
     </div>
-    <PayrollRun rows={rows} canEdit={canEdit} loadError={loadError} from="2026-10-12" to="2026-10-18" salaryPeriod="October 2026" commissionPeriod="October 2026" returnTo="/admin/payroll?from=2026-10-12&to=2026-10-18" selectedAdmin="" approveAction={(data) => run('approve', data)} paymentAction={(data) => run('payment', data)} />
+    <PayrollRun rows={rows} canEdit={canEdit} loadError={loadError} from="2026-10-12" to="2026-10-18" salaryPeriod="October 2026" returnTo="/admin/payroll?from=2026-10-12&to=2026-10-18" selectedAdmin="" approveAction={(data) => run('approve', data)} paymentAction={(data) => run('payment', data)} />
     <details className="rounded-xl border bg-white p-3" open><summary>QA action log ({calls.length})</summary><pre data-payroll-fixture-log className="mt-3 overflow-auto text-xs">{JSON.stringify({ calls, rows: rows.map(({ id, name, ready, paid, approvalCount, totalCents }) => ({ id, name, ready, paid, approvalCount, totalCents })) }, null, 2)}</pre></details>
   </main>;
 }

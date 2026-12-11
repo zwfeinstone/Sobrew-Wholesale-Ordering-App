@@ -56,6 +56,13 @@ describe('consolidated payroll server action', () => {
     await expect(recordPayrollPayments(form(url))).rejects.toThrow('redirect:/admin/payroll?success=payroll_payment_recorded');
   });
 
+  it('rejects stale pay runs with bundled monthly commissions before recording any payment', async () => {
+    mocks.parse.mockReturnValue([{ profileId: 'employee', commissionCents: 700, commissionMonth: '2026-09-01' }]);
+    await expect(recordPayrollPayments(form())).rejects.toThrow('error=payroll_commission_separate');
+    expect(mocks.client).not.toHaveBeenCalled();
+    expect(mocks.record).not.toHaveBeenCalled();
+  });
+
   it('rejects invalid snapshots without service access', async () => {
     mocks.parse.mockReturnValue(null);
     await expect(recordPayrollPayments(form())).rejects.toThrow('error=payroll_payment_invalid');

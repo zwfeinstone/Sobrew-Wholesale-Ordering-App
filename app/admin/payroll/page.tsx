@@ -331,6 +331,7 @@ function payrollReportWorkTypeLabel(value: PayrollReportWorkType | string | null
 }
 
 function errorMessage(error: string) {
+  if (error === 'payroll_commission_separate') return 'Monthly commissions are recorded separately. Review the updated pay run before recording your payment.';
   if (error === 'payroll_payment_invalid') return 'The payment details are incomplete. Refresh payroll and try again.';
   if (error === 'payroll_payment_changed') return 'Payroll changed since this page loaded. Refresh and review the updated amounts before recording payment.';
   if (error === 'payroll_payment_load_error') return 'Unable to verify the full payroll amount. Refresh before recording payment.';
@@ -2423,40 +2424,34 @@ export default async function PayrollPage(
   const paymentSegments = buildSegments(paymentEntries, allocationsByEntry, wagesByEntry);
   const weeklyPaymentRows = buildWeeklyPaymentRows(isWorkspace ? paymentEntries : entries, isWorkspace ? paymentSegments : segments, adminById);
   const weeklyPaymentByProfile = new Map(weeklyPaymentRows.map((row) => [row.profileId, row]));
-  const paymentDataError = Boolean(adminsResult.error || timeSettingsResult.error || salaryPaymentsResult.error || weeklySalesSpiffsResult.error || monthlyCommissionsResult.error || spiffInvoiceEligibility.error);
+  const paymentDataError = Boolean(adminsResult.error || timeSettingsResult.error || salaryPaymentsResult.error || weeklySalesSpiffsResult.error || spiffInvoiceEligibility.error);
   const salaryByProfile = new Map(monthlySalaryRows.map((row) => [row.profileId, row]));
-  const commissionByEmployee = new Map(monthlyCommissionsResult.rows.map((row) => [row.salesProfileId, row]));
   const runProfileIds = new Set<string | null>(selectedAdmin ? [selectedAdmin] : activeAdmins.map((admin) => admin.id));
   for (const row of weeklyPaymentRows) runProfileIds.add(row.profileId);
   for (const row of selectedWeeklySalesSpiffs) runProfileIds.add(row.profile_id);
   for (const row of monthlySalaryRows) runProfileIds.add(row.profileId);
-  for (const row of monthlyCommissionsResult.rows) if (!selectedAdmin || row.salesProfileId === selectedAdmin) runProfileIds.add(row.salesProfileId);
-  const runRows: PayrollRunRow[] = [...runProfileIds].map((profileId) => {
+  const runRows: PayrollRunRow[] = [...runProfileIds].map((profileId): PayrollRunRow => {
     const payment = weeklyPaymentByProfile.get(profileId);
     const employeeEntries = paymentEntries.filter((entry) => entry.profile_id === profileId && entry.status !== 'void');
     const unpaidEntries = employeeEntries.filter((entry) => entry.status !== 'locked');
     const openBreakCount = unpaidEntries.flatMap(entryBreaks).filter((entryBreak) => entryBreak.status !== 'void' && !entryBreak.break_end_at).length;
     const spiffs = selectedUnpaidWeeklySalesSpiffs.filter((row) => row.profile_id === profileId);
     const salary = salaryByProfile.get(profileId ?? '');
-    const commission = commissionByEmployee.get(profileId);
     const wagesCents = Math.round(payment?.unpaidWageCents ?? 0);
     const spiffCents = Math.round(spiffs.reduce((sum, row) => sum + normalizeMoneyCents(row.amount_cents), 0));
     const salaryCents = Math.round(salary && !salary.payment?.paid_at ? salary.salaryAmountCents : 0);
-    const heldCommissionReason = commission?.settlementBlockedReason ?? null;
-    const commissionCents = Math.round(!heldCommissionReason && commissionMonth < commissionMonthForDate() ? commission?.amountOwedCents ?? 0 : 0);
-    const totalCents = wagesCents + spiffCents + salaryCents + commissionCents;
-    const paid = totalCents === 0 && Boolean(payment?.lockedEntryCount || salary?.payment?.paid_at || commission?.payout?.paid_at || selectedPaidWeeklySalesSpiffs.some((row) => row.profile_id === profileId));
+    const totalCents = wagesCents + spiffCents + salaryCents;
+    const paid = totalCents === 0 && Boolean(payment?.lockedEntryCount || salary?.payment?.paid_at || selectedPaidWeeklySalesSpiffs.some((row) => row.profile_id === profileId));
     return {
       id: profileId, name: profileLabel(payment?.profile ?? adminById.get(profileId ?? '')),
       minutes: payment?.minutes ?? 0, overtimeMinutes: payment?.overtimeMinutes ?? 0,
       overtimePremiumCents: payment?.unpaidOvertimePremiumCents ?? 0,
       shiftCount: payment?.completedEntryCount ?? 0,
-      wagesCents, spiffCents, salaryCents, commissionCents, totalCents, paid,
+      wagesCents, spiffCents, salaryCents, totalCents, paid,
       approvalCount: payment?.unapprovedEntryCount ?? 0, openCount: payment?.openEntryCount ?? 0, openBreakCount,
       heldSpiffCount: selectedWeeklySalesSpiffs.filter((row) => row.profile_id === profileId && !row.paid_at && !spiffIsPayable(row)).length,
-      heldCommissionReason,
       ready: !paymentDataError && Boolean(profileId) && !payment?.openEntryCount && !payment?.unapprovedEntryCount && !openBreakCount && (totalCents > 0 || unpaidEntries.length > 0),
-      snapshot: { profileId: profileId ?? '', entryIds: unpaidEntries.map((entry) => entry.id), spiffIds: spiffs.map((spiff) => spiff.id), wagesCents, spiffCents, salaryCents, commissionCents, payrollMonth: monthlySalaryWindow.payrollMonthInput, ...(!heldCommissionReason ? { commissionMonth } : {}) },
+      snapshot: { profileId: profileId ?? '', entryIds: unpaidEntries.map((entry) => entry.id), spiffIds: spiffs.map((spiff) => spiff.id), wagesCents, spiffCents, salaryCents, commissionCents: 0, payrollMonth: monthlySalaryWindow.payrollMonthInput },
       shifts: employeeEntries.length ? <div className="space-y-2">{employeeEntries.map((entry) => <div key={entry.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-slate-50 p-3 text-xs">
         <div><p className="font-medium text-slate-800">{formatCentralDateTime(entry.clock_in_at)} – {formatCentralDateTime(entry.clock_out_at, 'Still clocked in')}</p><p className="mt-1 text-slate-500">{workTypeLabel(entry.work_type)} · {hoursLabel(wagesByEntry.get(entry.id)?.minutes ?? 0)} paid hours · {hoursLabel(completedBreakMinutes(entryBreaks(entry)))} break hours · {entry.status === 'locked' ? 'Paid' : entry.status}</p>{entry.correction_request_note ? <p className="mt-1 text-amber-800">Correction request: {entry.correction_request_note}</p> : null}</div>
         <div className="flex items-center gap-3">{canEditPayroll && entry.clock_out_at && !['approved', 'locked'].includes(entry.status ?? '') ? <form action={approveEntry}>{returnToInput(currentUrl)}<input name="entry_id" type="hidden" value={entry.id} /><PendingSubmitButton className="btn-secondary" label="Approve" pendingLabel="Approving…" /></form> : null}<Link className="font-medium text-teal-800 underline" href={`${payrollHref({ ...currentParams, admin: profileId ?? '', work_type: '', tab: 'time' })}#time-corrections`}>Manage shift</Link></div>
@@ -2595,7 +2590,6 @@ export default async function PayrollPage(
 
       {isWorkspace ? <PayrollRun rows={runRows} canEdit={canEditPayroll} loadError={paymentDataError}
         from={fromInput} to={toInput} salaryPeriod={`${formatDateInputLabel(monthlySalaryWindow.periodStartInput)} – ${formatDateInputLabel(monthlySalaryWindow.periodEndInput)}, ${monthlySalaryWindow.periodEndInput.slice(0, 4)}`}
-        commissionPeriod={new Date(`${commissionMonth}T12:00:00Z`).toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' })}
         returnTo={currentUrl} selectedAdmin={selectedAdmin} approveAction={approveCompletedWeekEntries} paymentAction={recordPayrollPayments} /> : null}
 
       {showDeferredPay ? <details className="card payroll-disclosure" open={!isWorkspace || Boolean(deferredPayResult.error)}><summary className="payroll-tool-summary"><span>Deferred hourly pay <span className="ml-2 text-sm font-normal text-slate-500">{usd(deferredPayResult.data?.plans.reduce((sum, row) => sum + (row.plan.payout_date <= todayInput ? row.summary.remainingCents : 0), 0) ?? 0)} due</span></span><ChevronDown className="payroll-chevron" size={18} aria-hidden="true" /></summary><div className="mt-4"><PayrollDeferredPay

@@ -14,14 +14,12 @@ export type PayrollRunRow = {
   wagesCents: number;
   spiffCents: number;
   salaryCents: number;
-  commissionCents: number;
   totalCents: number;
   paid: boolean;
   approvalCount: number;
   openCount: number;
   openBreakCount: number;
   heldSpiffCount: number;
-  heldCommissionReason?: string | null;
   ready: boolean;
   snapshot: {
     profileId: string;
@@ -30,21 +28,19 @@ export type PayrollRunRow = {
     wagesCents: number;
     spiffCents: number;
     salaryCents: number;
-    commissionCents: number;
+    commissionCents: 0;
     payrollMonth?: string;
-    commissionMonth?: string;
   };
   shifts: ReactNode;
 };
 
-export default function PayrollRun({ rows, canEdit, loadError, from, to, salaryPeriod, commissionPeriod, returnTo, selectedAdmin, approveAction, paymentAction }: {
+export default function PayrollRun({ rows, canEdit, loadError, from, to, salaryPeriod, returnTo, selectedAdmin, approveAction, paymentAction }: {
   rows: PayrollRunRow[];
   canEdit: boolean;
   loadError: boolean;
   from: string;
   to: string;
   salaryPeriod: string;
-  commissionPeriod: string;
   returnTo: string;
   selectedAdmin: string;
   approveAction: (data: FormData) => Promise<void>;
@@ -54,18 +50,18 @@ export default function PayrollRun({ rows, canEdit, loadError, from, to, salaryP
   const readyCents = ready.reduce((sum, row) => sum + row.totalCents, 0);
   const dueCents = rows.reduce((sum, row) => sum + row.totalCents, 0);
   const approvals = rows.reduce((sum, row) => sum + row.approvalCount, 0);
-  const needsReview = rows.filter((row) => row.openCount || row.openBreakCount || row.approvalCount || row.heldCommissionReason).length;
+  const needsReview = rows.filter((row) => row.openCount || row.openBreakCount || row.approvalCount).length;
   const correctionsUrl = new URL(returnTo, 'http://localhost');
   correctionsUrl.searchParams.set('tab', 'time');
   correctionsUrl.searchParams.delete('work_type');
   correctionsUrl.hash = 'time-corrections';
   const fields = <><input name="return_to" type="hidden" value={returnTo} /><input name="lock_start" type="hidden" value={from} /><input name="lock_end" type="hidden" value={to} /></>;
-  const activeRows = rows.filter((row) => selectedAdmin || row.totalCents > 0 || row.approvalCount || row.openCount || row.openBreakCount || row.ready || row.heldCommissionReason);
+  const activeRows = rows.filter((row) => selectedAdmin || row.totalCents > 0 || row.approvalCount || row.openCount || row.openBreakCount || row.ready);
   const settledRows = rows.filter((row) => !activeRows.includes(row));
   const renderRow = (row: PayrollRunRow) => {
           const employeeCorrectionsUrl = new URL(correctionsUrl);
           if (row.id) employeeCorrectionsUrl.searchParams.set('admin', row.id);
-          const status = row.openCount ? `${row.openCount} open shift${row.openCount === 1 ? '' : 's'}` : row.openBreakCount ? 'Open break to close' : row.approvalCount ? `${row.approvalCount} to approve` : row.ready ? row.heldCommissionReason ? 'Ready — commission held' : 'Ready' : row.heldCommissionReason ? 'Commission needs review' : row.paid ? 'Paid' : row.totalCents > 0 ? row.id ? 'Needs review' : 'Historical record' : 'No pay due';
+          const status = row.openCount ? `${row.openCount} open shift${row.openCount === 1 ? '' : 's'}` : row.openBreakCount ? 'Open break to close' : row.approvalCount ? `${row.approvalCount} to approve` : row.ready ? 'Ready' : row.paid ? 'Paid' : row.totalCents > 0 ? row.id ? 'Needs review' : 'Historical record' : 'No pay due';
           return <article className="payroll-run-person" key={row.id ?? 'former'} aria-label={`${row.name} payroll`}>
             <div className="payroll-run-columns grid items-center gap-4">
               <div className="min-w-0"><h3 className="break-words font-semibold text-slate-950">{row.name}</h3><p className="mt-1 text-xs text-slate-500">{hoursLabel(row.minutes)} hours · {row.shiftCount} shift{row.shiftCount === 1 ? '' : 's'}{row.overtimeMinutes ? ` · ${hoursLabel(row.overtimeMinutes)} OT` : ''}</p><span className={`mt-2 inline-flex items-center gap-1 text-xs font-medium ${row.ready || row.paid ? 'text-teal-800' : 'text-amber-800'}`}>{row.paid ? <Check size={13} aria-hidden="true" /> : null}{status}</span></div>
@@ -73,10 +69,8 @@ export default function PayrollRun({ rows, canEdit, loadError, from, to, salaryP
                 <span>Hourly <strong className="font-medium text-slate-900">{usd(row.wagesCents)}</strong></span>
                 <span>Incentives <strong className="font-medium text-slate-900">{usd(row.spiffCents)}</strong></span>
                 <span>Salary <strong className="font-medium text-slate-900">{usd(row.salaryCents)}</strong></span>
-                <span>Commission <strong className="font-medium text-slate-900">{usd(row.commissionCents)}</strong></span>
                 {row.overtimePremiumCents > 0 ? <span className="col-span-2 text-teal-800">Includes {usd(row.overtimePremiumCents)} OT premium</span> : null}
                 {row.heldSpiffCount > 0 ? <span className="col-span-2 text-amber-800">{row.heldSpiffCount} incentive{row.heldSpiffCount === 1 ? '' : 's'} awaiting invoice payment</span> : null}
-                {row.heldCommissionReason ? <span className="col-span-2 text-amber-800">Commission held: {row.heldCommissionReason}</span> : null}
               </div>
               <p className="text-xl font-semibold tabular-nums text-slate-950 lg:text-right">{loadError ? '—' : usd(row.totalCents)}</p>
               <div className="flex flex-wrap gap-2 lg:flex-col">
@@ -101,7 +95,7 @@ export default function PayrollRun({ rows, canEdit, loadError, from, to, salaryP
         </div>
       </div>
       <div className="payroll-run-toolbar flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-50 p-3">
-        <p className="max-w-xl text-xs leading-5 text-slate-600">Record payments after sending them outside this app. All included pay types update together; no separate week completion is needed.</p>
+        <p className="max-w-xl text-xs leading-5 text-slate-600">Record payments after sending them outside this app. Monthly commissions are not included.</p>
         {canEdit ? <div className="flex flex-wrap gap-2">
           <form action={approveAction}>{fields}<input name="profile_id" type="hidden" value={selectedAdmin} />
             <PendingSubmitButton className="btn-secondary" disabled={!approvals} disabledLabel="Shifts approved" label={`Approve ${approvals} shift${approvals === 1 ? '' : 's'}`} pendingLabel="Approving…" />
@@ -112,7 +106,7 @@ export default function PayrollRun({ rows, canEdit, loadError, from, to, salaryP
         </div> : <span className="text-sm text-slate-500">View only</span>}
       </div>
       {loadError ? <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">Some payment data could not be loaded. Refresh payroll before recording payments so no pay is missed.</p> : null}
-      <p className="text-xs leading-5 text-slate-500">Hourly + incentives (including mileage): selected dates, all tags. Salary: {salaryPeriod}. Commissions: {commissionPeriod}. Deferred lump sums are shown below with their payment-date and bank-match fields.</p>
+      <p className="text-xs leading-5 text-slate-500">Hourly + incentives (including mileage): selected dates, all tags. Salary: {salaryPeriod}. <a href="#commission-details" className="font-medium text-teal-800 underline">Review monthly commissions separately</a>. Deferred lump sums are shown below with their payment-date and bank-match fields.</p>
       <div className="payroll-run-list">
         <div className="payroll-run-columns hidden gap-4 px-3 pb-2 text-xs font-semibold uppercase tracking-wider text-slate-500 lg:grid" aria-hidden="true"><span>Employee / shifts</span><span>Pay breakdown</span><span className="text-right">Amount owed</span><span>Action</span></div>
         {activeRows.map(renderRow)}
