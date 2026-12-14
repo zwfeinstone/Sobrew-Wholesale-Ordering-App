@@ -41,7 +41,7 @@ export default async function PlanningPage({ searchParams }: { searchParams?: Pr
     <section className="panel">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div>
-          <span className="eyebrow">Your production compass</span>
+          <span className="eyebrow">Production planning</span>
           <h1 className="page-title mt-3">{view.tab === 'summary' ? 'Machine-run planning' : 'What to make next'}</h1>
           <p className="page-subtitle mt-3 max-w-3xl">{view.tab === 'summary' ? 'Prepare the next two weeks of fraction, filter, and sample bags by size and roast, then assemble your boxed inventory.' : 'Work through customer needs first. Prepare recurring products two business days before their scheduled order, then consider replenishment.'}</p>
         </div>
@@ -59,6 +59,7 @@ export default async function PlanningPage({ searchParams }: { searchParams?: Pr
         aria-current={view.tab === tab ? 'page' : undefined}
         className={view.tab === tab ? 'btn-primary' : 'btn-secondary'}
       >{label}</Link>)}
+      {!result.error && view.tab === 'plan' && <a className="btn-secondary" href="#stock-targets">Stock targets</a>}
     </nav>
     {result.error ? <section className="card border-rose-200" role="alert">
       <h2 className="text-xl font-semibold text-rose-950">Unable to load a complete production plan</h2>
@@ -66,7 +67,7 @@ export default async function PlanningPage({ searchParams }: { searchParams?: Pr
       <details className="mt-3 text-sm text-slate-600"><summary className="cursor-pointer font-medium">What failed</summary><p className="mt-2">{result.error.message}</p></details>
     </section> : view.tab === 'summary' ? <MachineRunSummary summary={buildMachineBagSummary(result.data, plan!)} canRecordProduction={canRecordProduction} /> : <>
       <ProductionPlanningWorkspace data={result.data} plan={plan!} view={view} canEdit={canEdit} returnTo={returnTo} />
-      <details className="card">
+      <details id="stock-targets" className="card">
         <summary className="cursor-pointer text-lg font-semibold text-slate-950">Customer stock targets</summary>
         <p className="mt-3 max-w-3xl text-sm text-slate-600">Targets overlap customer demand. A target of 10 units with orders for 8 means 10 total units before those orders go out, leaving 2 afterward. Planning uses the larger of the combined par and minimum targets.</p>
         {result.data.parLevels.filter((par) => par.center_active).length ? <div className="mt-4 overflow-x-auto">

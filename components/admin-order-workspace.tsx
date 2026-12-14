@@ -1,77 +1,261 @@
 'use client';
 
-import { Archive, ArrowUpRight, ChevronDown, Ellipsis, Search, StickyNote, X } from 'lucide-react';
+import { Archive, ArrowLeft, ArrowRight, ArrowUpRight, ChevronDown, ChevronLeft, ChevronRight, Ellipsis, MapPin, MessageSquareText, Search, SlidersHorizontal, X } from 'lucide-react';
+import { ProductThumbnail } from '@/components/product-thumbnail';
 import Link from 'next/link';
-import { useDeferredValue, useMemo, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { archiveSelectedOrders } from '@/app/admin/orders/actions';
 import { OrderStatusBadge } from '@/components/order-status';
 import { OrderTrashDialog } from '@/components/order-trash-dialog';
 import PendingSubmitButton from '@/components/pending-submit-button';
 import { nextOrderAction } from '@/lib/order-workflow';
-import { usd } from '@/lib/utils';
+import { ORDER_PREVIEW_SIZE, archiveSelection, filterOrderQueue, isArchivable, toggleArchivePage, visibleOrderPage, type AdminOrderRow, type QueueFilters } from '@/lib/order-queue';
+import { formatAppDate, usd } from '@/lib/utils';
 
-export type AdminOrderRow = {
-  id: string; customerName: string; email: string; status: string; kind: string; createdAt: string;
-  placedLabel: string; subtotal: number; notes: string; items: string[]; hasRecurring: boolean;
-  source?: 'portal' | 'shopify'; shopifyOrderName?: string | null; shopifySyncStatus?: string | null;
+export type { AdminOrderRow } from '@/lib/order-queue';
+
+type Permissions = { canArchive: boolean; canEdit: boolean };
+type QueueProps = Permissions & {
+  orders: AdminOrderRow[]; counts: Record<string, number>; viewer?: string;
+  initialQuery?: string; initialStatus?: string; fullQueue?: Promise<AdminOrderRow[] | null>;
 };
+const defaultFilters: QueueFilters = { query: '', status: '', kind: 'all', sort: 'newest', notesOnly: false };
+const orderNumber = (order: AdminOrderRow) => order.shopifyOrderName || `#${order.id.slice(0, 8).toUpperCase()}`;
 
-export function AdminOrderWorkspace({ orders, counts, canArchive, canEdit, initialQuery = '', initialStatus = '' }: {
-  orders: AdminOrderRow[]; counts: Record<string, number>; canArchive: boolean; canEdit: boolean; initialQuery?: string; initialStatus?: string;
+function OrderActions({ order, canEdit, canArchive }: Permissions & { order: AdminOrderRow }) {
+  if (!canEdit) return null;
+  return <details className="workspace-menu">
+    <summary className="icon-button" aria-label={`More actions for ${order.customerName}`}><Ellipsis aria-hidden="true" /></summary>
+    <div className="workspace-menu-items">
+      <OrderTrashDialog orderId={order.id} customerName={order.customerName} hasRecurring={order.hasRecurring} className="workspace-menu-action" />
+      {canArchive && isArchivable(order) ? <form action={archiveSelectedOrders}>
+        <input type="hidden" name="order_id" value={order.id} />
+        <button type="submit" className="workspace-menu-action"><Archive aria-hidden="true" />Archive</button>
+      </form> : null}
+    </div>
+  </details>;
+}
+
+function ProductList({ order }: { order: AdminOrderRow }) {
+  return <>
+    {order.items.slice(0, 2).map((label, index) => <p key={index}>{label}</p>)}
+    {order.items.length > 2 ? <details className="order-products-disclosure">
+      <summary className="workspace-text-link order-products-toggle">
+        <span className="order-products-expand">+{order.items.length - 2} more</span>
+        <span className="order-products-collapse">Show less</span>
+        <span className="sr-only"> products for {order.customerName} order {order.id.slice(0, 8)}</span>
+        <ChevronDown aria-hidden="true" />
+      </summary>
+      <div className="order-products-remaining">{order.items.slice(2).map((label, index) => <p key={index}>{label}</p>)}</div>
+    </details> : null}
+  </>;
+}
+
+function OrderPreview({ order, canEdit, canArchive, close, remember }: Permissions & {
+  order: AdminOrderRow; close: () => void; remember: () => void;
 }) {
-  const [query, setQuery] = useState(initialQuery);
-  const [status, setStatus] = useState(initialStatus);
-  const [kind, setKind] = useState('all');
-  const [sort, setSort] = useState('newest');
-  const [notesOnly, setNotesOnly] = useState(false);
-  const [selected, setSelected] = useState<string[]>([]);
-  const deferredQuery = useDeferredValue(query.toLowerCase().trim());
-  const rows = useMemo(() => orders.filter((order) => (!status || order.status === status)
-    && (kind === 'all' || (kind === 'shopify' ? order.source === 'shopify' : kind === 'sample' ? order.kind === 'prospecting_sample' : order.kind !== 'prospecting_sample' && order.source !== 'shopify'))
-    && (!notesOnly || order.notes)
-    && [order.id, order.shopifyOrderName, order.customerName, order.email, order.notes, ...order.items].join(' ').toLowerCase().includes(deferredQuery))
-    .sort((a, b) => sort === 'value' ? b.subtotal - a.subtotal : (sort === 'oldest' ? 1 : -1) * a.createdAt.localeCompare(b.createdAt)), [orders, status, kind, notesOnly, deferredQuery, sort]);
-  const archivable = rows.filter((row) => ['Processing', 'Shipped'].includes(row.status)).map((row) => row.id);
-  const notesCount = orders.filter((order) => order.notes).length;
-  const setChecked = (id: string, checked: boolean) => setSelected((current) => checked ? [...new Set([...current, id])] : current.filter((value) => value !== id));
-  const clearFilters = () => { setQuery(''); setStatus(''); setKind('all'); setNotesOnly(false); };
-
-  return <div>
-    <div className="workspace-tabs" role="tablist" aria-label="Order status">{['', 'New', 'Processing', 'Shipped'].map((value) => <button key={value} type="button" role="tab" aria-selected={status === value} className={status === value ? 'is-active' : ''} onClick={() => setStatus(value)}>{value || 'All'}<span>{value ? counts[value] ?? 0 : Object.values(counts).reduce((sum, count) => sum + count, 0)}</span></button>)}</div>
-    <div className="workspace-toolbar">
-      <label className="workspace-search"><Search aria-hidden="true" /><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search customer, product or order" aria-label="Search orders" /></label>
-      <select className="input workspace-select" value={kind} onChange={(event) => setKind(event.target.value)} aria-label="Order type"><option value="all">All orders</option><option value="wholesale">Wholesale</option><option value="shopify">Shopify</option><option value="sample">Samples</option></select>
-      <select className="input workspace-select" value={sort} onChange={(event) => setSort(event.target.value)} aria-label="Sort orders"><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="value">Highest value</option></select>
-      {query || status || kind !== 'all' || notesOnly ? <button type="button" className="icon-button" title="Clear filters" aria-label="Clear filters" onClick={clearFilters}><X aria-hidden="true" /></button> : null}
-      <span className="workspace-result-count" role="status">{rows.length} orders</span>
-    </div>
-    {notesCount > 0 ? <div className="workspace-notice"><StickyNote aria-hidden="true" /><p><strong>Delivery instructions</strong><span> {notesCount} order{notesCount === 1 ? '' : 's'} with notes</span></p><button type="button" className="workspace-text-link" onClick={() => setNotesOnly(!notesOnly)}>{notesOnly ? 'Show all' : 'Review notes'}</button></div> : null}
-    {canArchive ? <form action={archiveSelectedOrders} className="order-bulk-bar" hidden={!selected.length}>{selected.map((id) => <input key={id} type="hidden" name="order_id" value={id} />)}<strong>{selected.length} selected</strong><PendingSubmitButton className="btn-secondary" label="Archive selected" pendingLabel="Archiving..." /><button type="button" className="workspace-text-link" onClick={() => setSelected([])}>Clear</button></form> : null}
-    <div className="order-table" role="table" aria-label="Orders">
-      <div className={`order-table-heading${canArchive ? ' has-selection' : ''}`} role="row">
-        {canArchive ? <div role="columnheader"><input type="checkbox" aria-label="Select all archivable orders in this view" disabled={!archivable.length} checked={archivable.length > 0 && archivable.every((id) => selected.includes(id))} onChange={(event) => setSelected(event.target.checked ? archivable : [])} /></div> : null}
-        <div role="columnheader">Customer / Order</div><div role="columnheader" className="order-products-column">Products</div><div role="columnheader">Total</div><div role="columnheader">Status</div><div role="columnheader" className="order-date-column">Placed</div><div role="columnheader" className="text-right">Actions</div>
+  const quantity = order.lines?.reduce((sum, line) => sum + line.qty, 0) ?? order.items.length;
+  return <aside id="queue-preview" aria-label="Order preview" className="sb-preview" tabIndex={-1}>
+    <header>
+      <button type="button" className="sb-preview-back" onClick={close}><ArrowLeft /> Orders</button>
+      <h2>Order {orderNumber(order)}</h2>
+      <OrderActions order={order} canEdit={canEdit} canArchive={canArchive} />
+      <button type="button" className="icon-button sb-preview-close" aria-label="Close preview and show full list" onClick={close}><X /></button>
+    </header>
+    <div className="sb-preview-content">
+      <h3>{order.customerName}</h3>
+      <div className="sb-preview-meta"><span>{orderNumber(order)} · </span>{order.placedLabel}<OrderStatusBadge status={order.status} /></div>
+      {order.notes ? <p className="sb-queue-note"><MessageSquareText />{order.notes}</p> : null}
+      <h4>{quantity} {quantity === 1 ? 'item' : 'items'}</h4>
+      {order.lines?.length ? order.lines.map((line, index) => <div key={index} className="sb-preview-line">
+        <ProductThumbnail name={line.name} src={line.image} width={54} height={58} sizes="54px" />
+        <span>{line.qty} × {line.name}</span><span>{usd(line.total)}</span>
+      </div>) : order.items.map((item, index) => <p key={index}>{item}</p>)}
+      <div className="sb-preview-total"><strong>Subtotal</strong><strong>{usd(order.subtotal)}</strong></div>
+      <div className="sb-preview-delivery">
+        <MapPin aria-hidden="true" />
+        <div><strong>Delivery address</strong><p>{order.recipient}</p><p>{order.address || 'No delivery address on this order'}</p></div>
       </div>
-      {rows.map((order) => <div key={order.id} role="row" className={`order-table-row${canArchive ? ' has-selection' : ''}${order.notes ? ' has-note' : ''}`}>
-        {canArchive ? <div role="cell" className="order-checkbox"><input type="checkbox" disabled={!['Processing', 'Shipped'].includes(order.status)} checked={selected.includes(order.id)} onChange={(event) => setChecked(order.id, event.target.checked)} aria-label={`Select ${order.customerName} order ${order.id.slice(0, 8)}`} /></div> : null}
-        <div role="cell" className="order-customer-column"><Link href={`/admin/orders/${order.id}`} prefetch={false} className="order-customer-name">{order.customerName}</Link><p className="order-row-meta">{order.shopifyOrderName || `#${order.id.slice(0, 8)}`} {order.source === 'shopify' ? <span className="workspace-badge">Paid in Shopify</span> : order.kind === 'prospecting_sample' ? <span className="workspace-badge">Sample</span> : null}</p>{order.source === 'shopify' && order.status === 'Shipped' && order.shopifySyncStatus !== 'synced' ? <p className="text-xs text-rose-700">Shopify sync needs attention</p> : null}{order.notes ? <p className="order-row-note"><StickyNote aria-hidden="true" /><span>{order.notes}</span></p> : null}</div>
-        <div role="cell" className="order-products-column">
-          {order.items.slice(0, 2).map((label, index) => <p key={index}>{label}</p>)}
-          {order.items.length > 2 ? <details className="order-products-disclosure">
-            <summary className="workspace-text-link order-products-toggle">
-              <span className="order-products-expand">+{order.items.length - 2} more</span>
-              <span className="order-products-collapse">Show less</span>
-              <span className="sr-only"> products for {order.customerName} order {order.id.slice(0, 8)}</span>
-              <ChevronDown aria-hidden="true" />
-            </summary>
-            <div className="order-products-remaining">{order.items.slice(2).map((label, index) => <p key={index}>{label}</p>)}</div>
-          </details> : null}
-        </div>
-        <div role="cell" className="order-total">{usd(order.subtotal)}</div><div role="cell" className="order-status-cell"><OrderStatusBadge status={order.status} /></div><div role="cell" className="order-date-column">{order.placedLabel}</div>
-        <div role="cell" className="order-row-actions"><Link className="btn-secondary" href={`/admin/orders/${order.id}`} prefetch={false}>{nextOrderAction(order.status)}<ArrowUpRight aria-hidden="true" /></Link>{canEdit ? <details className="workspace-menu"><summary className="icon-button" aria-label={`More actions for ${order.customerName}`} title="More actions"><Ellipsis aria-hidden="true" /></summary><div className="workspace-menu-items"><OrderTrashDialog orderId={order.id} customerName={order.customerName} hasRecurring={order.hasRecurring} className="workspace-menu-action" />{canArchive && ['Processing', 'Shipped'].includes(order.status) ? <form action={archiveSelectedOrders}><input type="hidden" name="order_id" value={order.id} /><button type="submit" className="workspace-menu-action"><Archive aria-hidden="true" />Archive</button></form> : null}</div></details> : null}</div>
-      </div>)}
     </div>
-    {!rows.length ? <div className="workspace-empty"><h2>{query || status || kind !== 'all' || notesOnly ? 'No orders match this view' : 'No active orders'}</h2><p>{query || status || kind !== 'all' || notesOnly ? 'Try another filter or search.' : 'New orders will appear here.'}</p>{query || status || kind !== 'all' || notesOnly ? <button type="button" className="btn-secondary" onClick={clearFilters}>Clear filters</button> : null}</div> : null}
-    <p className="workspace-table-footer">Showing {rows.length} of {orders.length} loaded orders</p>
+    <Link href={`/admin/orders/${order.id}`} prefetch={false} className="btn-primary" onClick={remember}>
+      {canEdit && order.status !== 'Shipped' ? 'Open fulfillment' : 'View order'} <ArrowRight />
+    </Link>
+  </aside>;
+}
+
+export function AdminOrderWorkspace({ orders, fullQueue, counts, canArchive, canEdit, viewer, initialQuery = '', initialStatus = '' }: QueueProps) {
+  const [loaded, setLoaded] = useState<{ source: QueueProps['fullQueue']; rows: AdminOrderRow[] | null }>();
+  useEffect(() => {
+    if (!fullQueue) return;
+    let active = true;
+    void fullQueue.then(rows => { if (active) setLoaded({ source: fullQueue, rows }); });
+    return () => { active = false; };
+  }, [fullQueue]);
+  const waiting = Boolean(fullQueue && loaded?.source !== fullQueue);
+  const failed = Boolean(fullQueue && !waiting && !loaded?.rows);
+  const all = fullQueue && !waiting && loaded?.rows ? loaded.rows : orders;
+  const [filters, setFilters] = useState({ ...defaultFilters, query: initialQuery, status: initialStatus });
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [requestedPage, changePage] = useState(0);
+  const [size, setSize] = useState(ORDER_PREVIEW_SIZE);
+  const [previewId, setPreviewId] = useState<string | null>(null);
+  const [showList, setShowList] = useState(false);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [scrollTo, setScrollTo] = useState<number | null>(null);
+  const priorScroll = useRef(0);
+  const { query, status, sort, kind, notesOnly } = filters;
+  const deferredQuery = useDeferredValue(query);
+  const rows = useMemo(() => filterOrderQueue(all, { query: deferredQuery, status, sort, kind, notesOnly }), [all, status, sort, kind, notesOnly, deferredQuery]);
+  const { page, start, visible } = visibleOrderPage(rows, requestedPage, size);
+  // A live insert may move the chosen order off this page. Never silently
+  // replace an explicit selection with a different customer's order.
+  const preview = showList ? null : previewId ? rows.find(row => row.id === previewId) : visible[0];
+  const { matching, pageIds, active, selectedOnPage } = archiveSelection(rows, visible, selected);
+  const archiveBusy = waiting || query !== deferredQuery;
+  const allOnPage = pageIds.length > 0 && selectedOnPage === pageIds.length;
+  const pageCheckbox = <input type="checkbox"
+    aria-label="Select archivable orders on this page"
+    title="Select Processing and Shipped orders on this page"
+    ref={input => { if (input) input.indeterminate = selectedOnPage > 0 && !allOnPage; }}
+    disabled={archiveBusy || !pageIds.length}
+    checked={allOnPage}
+    onChange={event => setSelected(toggleArchivePage(active, pageIds, event.target.checked))} />;
+  const total = Object.values(counts).reduce((sum, count) => sum + count, 0);
+  const activeFilters = notesOnly || kind !== 'all' || sort !== 'newest';
+  const hasFilters = Boolean(query || status || activeFilters);
+  const storageKey = `sobrew.order-queue.${viewer}`;
+
+  // Keep only the view, never the orders. Reload order data and permissions on return.
+  function remember() {
+    if (!viewer) return;
+    try {
+      const state = { filters, page, size, showList, previewId: preview?.id, y: previewId && isSinglePane() ? priorScroll.current : window.scrollY, at: Date.now() };
+      sessionStorage.setItem(storageKey, JSON.stringify(state));
+    } catch { /* Storage can be disabled. */ }
+  }
+  useEffect(() => {
+    if (!viewer) return;
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(storageKey) ?? 'null');
+      sessionStorage.removeItem(storageKey);
+      if (!saved || Date.now() - saved.at > 30 * 60_000 || (initialStatus && initialStatus !== saved.filters.status)
+        || (initialQuery && initialQuery !== saved.filters.query) || typeof saved.filters?.query !== 'string'
+        || ![ORDER_PREVIEW_SIZE, 25, 50, 1000].includes(saved.size) || !Number.isInteger(saved.page)) return;
+      setFilters(saved.filters);
+      changePage(saved.page);
+      setSize(saved.size);
+      setShowList(Boolean(saved.showList));
+      setPreviewId(isSinglePane() ? null : saved.previewId ?? null);
+      setScrollTo(saved.y);
+    } catch { /* Start with the default view if there is no usable snapshot. */ }
+  }, [viewer, storageKey, initialQuery, initialStatus]);
+  useEffect(() => {
+    if (waiting || scrollTo == null || query !== deferredQuery) return;
+    const frame = requestAnimationFrame(() => { window.scrollTo(0, scrollTo); setScrollTo(null); });
+    return () => cancelAnimationFrame(frame);
+  }, [waiting, scrollTo, query, deferredQuery]);
+
+  function updateFilters(changes: Partial<QueueFilters>) {
+    setFilters(current => ({ ...current, ...changes }));
+    setPreviewId(null);
+    changePage(0);
+    setSelected([]);
+  }
+  function isSinglePane() {
+    return window.matchMedia('(max-width: 1149px)').matches;
+  }
+  function openPreview(id: string) {
+    priorScroll.current = window.scrollY;
+    setPreviewId(id);
+    setShowList(false);
+    if (isSinglePane()) requestAnimationFrame(() => {
+      document.getElementById('queue-preview')?.focus({ preventScroll: true });
+      window.scrollTo(0, 0);
+    });
+  }
+  function closePreview() {
+    setPreviewId(null);
+    if (isSinglePane()) setScrollTo(priorScroll.current);
+    else setShowList(true);
+    requestAnimationFrame(() => document.getElementById(`preview-${preview?.id}`)?.focus({ preventScroll: true }));
+  }
+  function goToPage(pageIndex: number) {
+    changePage(pageIndex);
+    setPreviewId(null);
+    document.getElementById('order-queue')?.scrollIntoView({ block: 'nearest' });
+  }
+
+  return <div id="order-queue" className={`sb-queue${previewId && preview ? ' is-open' : ''}${preview ? ' has-preview' : ''}`} onKeyDown={event => {
+    if (event.key === 'Escape' && previewId && !document.querySelector('dialog[open]')) closePreview();
+  }}>
+    <div className="workspace-tabs" role="tablist" aria-label="Order status">
+      {['', 'New', 'Processing', 'Shipped'].map(value => <button key={value} type="button" role="tab" aria-selected={status === value} onClick={() => updateFilters({ status: value })}>
+        {value || 'All'}<span>{value ? counts[value] ?? 0 : total}</span>
+      </button>)}
+    </div>
+    <div className="sb-queue-toolbar">
+      <label className="workspace-search"><Search aria-hidden="true" /><input type="search" value={query} onChange={event => updateFilters({ query: event.target.value })} placeholder="Search customer, product or order" aria-label="Search orders" /></label>
+      <button className="icon-button sb-toggle-filters" type="button" aria-label="Order filters" aria-expanded={filtersOpen} aria-controls="order-filters" onClick={() => setFiltersOpen(!filtersOpen)}><SlidersHorizontal /></button>
+      <div id="order-filters" className={filtersOpen ? 'expanded' : ''}>
+        <select className="input" value={kind} onChange={event => updateFilters({ kind: event.target.value })} aria-label="Order type"><option value="all">All types</option><option value="wholesale">Wholesale</option><option value="shopify">Shopify</option><option value="sample">Samples</option></select>
+        <label><input type="checkbox" checked={notesOnly} onChange={event => updateFilters({ notesOnly: event.target.checked })} /> Notes only</label>
+        <select className="input" value={sort} onChange={event => updateFilters({ sort: event.target.value })} aria-label="Sort orders"><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="value">Highest value</option></select>
+      </div>
+      {hasFilters ? <button type="button" className="icon-button" title="Clear filters" aria-label="Clear filters" onClick={() => updateFilters(defaultFilters)}><X /></button> : null}
+    </div>
+    {status === 'Open' ? <p className="workspace-notice">Showing open orders (New and Processing). <button type="button" className="workspace-text-link" onClick={() => updateFilters({ status: '' })}>Show all</button></p> : null}
+    {failed ? <p role="alert" className="workspace-notice is-error">Only the first {orders.length} orders loaded. <button type="button" onClick={() => location.reload()}>Reload orders</button></p> : null}
+    {canArchive && pageIds.length > 0 ? <label className="mb-3 flex min-h-10 items-center gap-2 text-sm md:hidden">
+      {pageCheckbox} Select eligible orders on this page
+    </label> : null}
+    {canArchive && active.length > 0 ? <form action={archiveSelectedOrders} className="order-bulk-bar flex-wrap">
+      {active.map(id => <input key={id} type="hidden" name="order_id" value={id} />)}
+      <strong role="status">{active.length} selected{active.length > selectedOnPage ? ` · ${active.length - selectedOnPage} on other pages` : ''}</strong>
+      {allOnPage && active.length < matching.length && !failed ? <button type="button" className="workspace-text-link" disabled={archiveBusy} onClick={() => setSelected(matching)}>
+        Select all {matching.length} eligible orders across pages
+      </button> : null}
+      <PendingSubmitButton className="btn-secondary" disabled={archiveBusy} label={`Archive ${active.length} ${active.length === 1 ? 'order' : 'orders'}`} pendingLabel="Archiving..." />
+      <button type="button" className="workspace-text-link" onClick={() => setSelected([])}>Clear selection</button>
+    </form> : null}
+    <div className="sb-queue-body">
+      <div className="sb-queue-list">
+        <div role="table" aria-label="Orders" aria-busy={waiting}>
+          <div className={`sb-queue-row sb-queue-labels${canArchive ? ' with-select' : ''}`} role="row">
+            {canArchive ? <div role="columnheader">{pageCheckbox}</div> : null}
+            <div role="columnheader">Customer</div><div role="columnheader" className="sb-queue-products">Products</div><div role="columnheader">Placed</div><div role="columnheader">Status</div><div role="columnheader">Subtotal</div><div role="columnheader" className="sb-queue-actions">Actions</div>
+          </div>
+          {visible.map(order => <div key={order.id} className={`sb-queue-row${canArchive ? ' with-select' : ''}${preview?.id === order.id ? ' current' : ''}`} role="row">
+            {canArchive ? <div role="cell" className="sb-queue-check"><input type="checkbox" disabled={archiveBusy || !isArchivable(order)} checked={active.includes(order.id)} onChange={event => setSelected(toggleArchivePage(active, [order.id], event.target.checked))} aria-label={`Select ${order.customerName} order ${order.id.slice(0, 8)}`} /></div> : null}
+            <div role="cell" className="sb-queue-customer">
+              <button type="button" id={`preview-${order.id}`} aria-expanded={preview?.id === order.id && !!previewId} aria-label={`Preview ${order.customerName} order ${orderNumber(order)}`} onClick={() => openPreview(order.id)}>
+                {order.customerName} {order.notes ? <MessageSquareText aria-label="Delivery instructions" /> : null}
+              </button>
+              <p>{orderNumber(order)}<span> · {formatAppDate(order.createdAt, 'Unknown', { day: 'numeric', month: 'short' })}</span></p>
+              {order.source === 'shopify' ? <span className="workspace-badge">Paid in Shopify</span> : order.kind === 'prospecting_sample' ? <span className="workspace-badge">Sample</span> : null}
+              {order.source === 'shopify' && order.status === 'Shipped' && order.shopifySyncStatus !== 'synced' ? <p className="text-rose-700">Shopify sync needs attention</p> : null}
+            </div>
+            <div role="cell" className="sb-queue-products order-products-column"><ProductList order={order} /></div>
+            <div role="cell" className="sb-queue-date" title={order.placedLabel}>{formatAppDate(order.createdAt, 'Unknown', { day: 'numeric', month: 'short' })}</div>
+            <div role="cell" className="sb-queue-status"><OrderStatusBadge status={order.status} /></div>
+            <div role="cell" className="sb-queue-price">{usd(order.subtotal)}</div>
+            <div role="cell" className="sb-queue-actions">
+              <Link className="btn-secondary" href={`/admin/orders/${order.id}`} prefetch={false} onClick={remember}>{nextOrderAction(order.status)}<ArrowUpRight /></Link>
+              <OrderActions order={order} canEdit={canEdit} canArchive={canArchive} />
+            </div>
+            {order.notes ? <div role="cell" className="sb-queue-note"><MessageSquareText />{order.notes}</div> : null}
+          </div>)}
+        </div>
+        {!visible.length && !waiting && !failed ? <div className="workspace-empty"><h2>{hasFilters ? 'No orders match this view' : 'No active orders'}</h2><p>{hasFilters ? 'Try another filter or search.' : 'New orders will appear here.'}</p>{hasFilters ? <button type="button" className="btn-secondary" onClick={() => updateFilters(defaultFilters)}>Clear filters</button> : null}</div> : null}
+        <footer>
+          <span role="status">{waiting ? 'Loading more orders…' : `${rows.length ? start + 1 : 0}–${start + visible.length} of ${rows.length} orders`}</span>
+          <select aria-label="Orders per page" value={size} onChange={event => { setSize(Number(event.target.value)); goToPage(0); }}>
+            {[ORDER_PREVIEW_SIZE, 25, 50, 1000].map(n => <option key={n} value={n}>{n === 1000 ? 'All' : n}</option>)}
+          </select>
+          <button type="button" className="icon-button" disabled={!page || waiting} aria-label="Previous orders" onClick={() => goToPage(page - 1)}><ChevronLeft /></button>
+          <button type="button" className="icon-button" disabled={start + size >= rows.length || waiting} aria-label="Next orders" onClick={() => goToPage(page + 1)}><ChevronRight /></button>
+        </footer>
+      </div>
+      {preview ? <OrderPreview key={preview.id} order={preview} canArchive={canArchive} canEdit={canEdit} close={closePreview} remember={remember} /> : null}
+    </div>
   </div>;
 }

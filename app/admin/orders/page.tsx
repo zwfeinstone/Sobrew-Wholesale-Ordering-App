@@ -1,13 +1,14 @@
 import { createPagePerformance } from '@/lib/page-performance';
 import { PagePerformanceMarker } from '@/components/page-performance';
-import { Archive, Download, ClipboardList, Trash2 } from 'lucide-react';
+import { Archive, Download, ClipboardList, Trash2, ChevronDown, Ellipsis } from 'lucide-react';
 import Link from 'next/link';
 import { AdminOrderWorkspace, type AdminOrderRow } from '@/components/admin-order-workspace';
 import StatusToast from '@/components/status-toast';
 import { requireAdminSectionView } from '@/lib/admin-permissions';
 import { createClient } from '@/lib/supabase/server';
 import { getSupabaseAdmin } from '@/lib/supabase/admin';
-import { fetchAllByIds } from '@/lib/supabase/pagination';
+import { orderAddressLabel } from '@/lib/order-workflow';
+import { ORDER_PREVIEW_SIZE } from '@/lib/order-queue';
 import { formatAppDateTime } from '@/lib/utils';
 
 function relatedOne<T>(value: T | T[] | null | undefined): T | null { return Array.isArray(value) ? value[0] ?? null : value ?? null; }
@@ -26,6 +27,30 @@ const messages: Record<string, { message: string; tone: 'success' | 'error' }> =
   ship_on_detail_required: { message: 'Open the order to complete fulfillment details.', tone: 'error' },
 };
 
+// Embed the two child collections to avoid the follow-up batches of IDs.
+const orderFields = 'id,status,order_source,shopify_order_name,shopify_email,shopify_sync_status,order_kind,shipping_company,shipping_name,shipping_address1,shipping_address2,shipping_city,shipping_state,shipping_zip,shipping_country,created_at,subtotal_cents,notes,profiles(email),centers(name),order_items(product_name_snapshot,qty,line_total_cents,products(name,image_url)),schedules:recurring_orders!recurring_orders_source_order_id_fkey(id)';
+
+async function loadOrders(supabase: Awaited<ReturnType<typeof createClient>>, limit: number): Promise<AdminOrderRow[] | null> {
+  const { data, error } = await supabase.from('orders').select(orderFields)
+    .is('archived_at', null).order('created_at', { ascending: false }).order('id').limit(limit);
+  if (error) return null;
+  return (data ?? []).map(order => {
+    const lines = (order.order_items ?? []).map(item => ({
+      name: item.product_name_snapshot || relatedOne(item.products)?.name || 'Unavailable product',
+      qty: item.qty, total: item.line_total_cents, image: relatedOne(item.products)?.image_url,
+    }));
+    return {
+      id: order.id, customerName: relatedOne(order.centers)?.name || order.shipping_company || order.shipping_name || 'Unknown customer',
+      email: order.shopify_email || relatedOne(order.profiles)?.email || '', status: order.status || 'New', kind: order.order_kind,
+      createdAt: order.created_at || '', placedLabel: formatAppDateTime(order.created_at), subtotal: order.subtotal_cents,
+      source: order.order_source, shopifyOrderName: order.shopify_order_name, shopifySyncStatus: order.shopify_sync_status,
+      recipient: order.shipping_name || order.shipping_company, address: orderAddressLabel(order), lines,
+      notes: order.notes?.trim() || '', items: lines.length ? lines.map(line => `${line.name} x ${line.qty}`) : ['No items'],
+      hasRecurring: Boolean(order.schedules?.length),
+    };
+  });
+}
+
 export default async function AdminOrdersPage(
   props: { searchParams: Promise<Record<string, string | string[] | undefined>> }
 ) {
@@ -37,54 +62,46 @@ export default async function AdminOrdersPage(
   const statuses = ['New', 'Processing', 'Shipped'];
   const toast = typeof searchParams.toast === 'string' ? searchParams.toast : '';
   timing.checkpoint('preparation');
-  const [shopifyImports, ordersResult, ...countResults] = await Promise.all([
+  const [shopifyImports, rows, ...countResults] = await Promise.all([
     getSupabaseAdmin().from('shopify_order_imports').select('id', { count: 'exact', head: true }).in('status', ['pending', 'error']),
-    supabase.from('orders').select('id,status,order_source,shopify_order_name,shopify_email,shopify_sync_status,order_kind,shipping_company,shipping_name,created_at,subtotal_cents,notes,profiles(email),centers(name)').is('archived_at', null).order('created_at', { ascending: false }).limit(1000),
+    loadOrders(supabase, ORDER_PREVIEW_SIZE),
     ...statuses.map((status) => supabase.from('orders').select('id', { count: 'exact', head: true }).is('archived_at', null).eq('status', status)),
   ]);
   timing.checkpoint('orders_and_counts');
-  if (ordersResult.error || countResults.some((result) => result.error)) throw new Error('Order queue could not be loaded.');
-  const baseOrders = ordersResult.data ?? [];
-  const ids = baseOrders.map((order) => order.id);
-  const [itemsResult, recurringResult] = ids.length ? await Promise.all([
-    fetchAllByIds(ids, (batch, from, to) => supabase.from('order_items').select('order_id,product_name_snapshot,qty,products(name)').in('order_id', batch).order('id').range(from, to)),
-    fetchAllByIds(ids, (batch, from, to) => supabase.from('recurring_orders').select('source_order_id').in('source_order_id', batch).order('id').range(from, to)),
-  ]) : [{ data: [], error: null }, { data: [], error: null }];
-  timing.checkpoint('items_and_recurring');
-  if (itemsResult.error || recurringResult.error) throw new Error('Order details could not be loaded.');
-  const itemLabels = new Map<string, string[]>();
-  for (const item of itemsResult.data ?? []) {
-    if (!item.order_id) continue;
-    const label = `${item.product_name_snapshot || relatedOne(item.products)?.name || 'Unavailable product'} x ${item.qty}`;
-    itemLabels.set(item.order_id, [...(itemLabels.get(item.order_id) ?? []), label]);
-  }
-  const recurring = new Set((recurringResult.data ?? []).map((row) => row.source_order_id));
+  if (!rows || countResults.some((result) => result.error)) throw new Error('Order queue could not be loaded.');
   const counts = Object.fromEntries(statuses.map((status, index) => [status, countResults[index].count ?? 0]));
-  const rows: AdminOrderRow[] = baseOrders.map((order) => ({
-    id: order.id, customerName: relatedOne(order.centers)?.name || order.shipping_company || order.shipping_name || 'Unknown customer',
-    email: order.shopify_email || relatedOne(order.profiles)?.email || '', status: order.status || 'New', kind: order.order_kind,
-    createdAt: order.created_at || '', placedLabel: formatAppDateTime(order.created_at), subtotal: order.subtotal_cents,
-    source: order.order_source, shopifyOrderName: order.shopify_order_name, shopifySyncStatus: order.shopify_sync_status,
-    notes: order.notes?.trim() || '', items: itemLabels.get(order.id) ?? ['No items'], hasRecurring: recurring.has(order.id),
-  }));
+  const total = Object.values(counts).reduce((sum, count) => sum + count, 0);
+  // Stream the searchable list independently. Read a complete sorted snapshot,
+  // not an offset that could skip an order if the queue changes between reads.
+  const fullQueue = total > ORDER_PREVIEW_SIZE ? loadOrders(supabase, 1000).catch(() => null) : undefined;
   const message = messages[toast];
   const removed = ['order_trashed', 'delete_success', 'delete_success_with_recurring'].includes(toast);
   timing.checkpoint('calculations');
   const content = <div className="order-workspace">
     {message ? <StatusToast {...message} /> : null}
     {removed ? <StatusToast message="Order moved to Recently deleted. Its notes and history are recoverable." tone="success" actionHref="/admin/orders/trash" actionLabel="View & restore" persistent /> : null}
-    <header className="workspace-page-heading"><div><h1 className="page-title">Orders</h1><p>{counts.New + counts.Processing} open orders</p></div><div className="workspace-heading-actions">
-      <Link className="btn-secondary" href="/admin/orders/shopify" prefetch={false}>Shopify imports</Link>
-      <a className="icon-button" href="/api/export/orders" aria-label="Export orders as CSV" title="Export orders as CSV"><Download aria-hidden="true" /></a>
-      {current.access.archived_orders.canView ? <Link className="btn-secondary" href="/admin/archived-orders" prefetch={false}><Archive aria-hidden="true" /><span>Archived</span></Link> : null}
-      {current.access.orders.canEdit ? <Link className="icon-button" href="/admin/orders/trash" aria-label="Recently deleted orders" title="Recently deleted orders" prefetch={false}><Trash2 aria-hidden="true" /></Link> : null}
-      {current.access.order_form.canView ? <Link className="btn-primary" href="/admin/order-form" prefetch={false}><ClipboardList aria-hidden="true" />Order form</Link> : null}
-    </div></header>
-    {baseOrders.length >= 1000 ? <p className="workspace-notice" role="status">Showing the latest 1,000 active orders. Export orders for the complete list.</p> : null}
+    <header className="sb-orders-heading">
+      <div><h1 className="page-title">Orders</h1><span>{counts.New + counts.Processing} open</span></div>
+      <div className="workspace-heading-actions">
+        <a className="btn-secondary sb-wide-action" href="/api/export/orders"><Download aria-hidden="true" />Export CSV</a>
+        <details className="workspace-menu">
+          <summary className="btn-secondary" aria-label="More order tools"><span className="sb-wide-action">More <ChevronDown aria-hidden="true" /></span><Ellipsis className="sb-small-action" aria-hidden="true" /></summary>
+          <div className="workspace-menu-items">
+            {current.access.order_form.canView ? <Link className="workspace-menu-action sb-small-action" href="/admin/order-form" prefetch={false}><ClipboardList aria-hidden="true" />Order form</Link> : null}
+            <a className="workspace-menu-action sb-small-action" href="/api/export/orders"><Download aria-hidden="true" />Export CSV</a>
+            <Link className="workspace-menu-action" href="/admin/orders/shopify" prefetch={false}>Shopify imports</Link>
+            {current.access.archived_orders.canView ? <Link className="workspace-menu-action" href="/admin/archived-orders" prefetch={false}><Archive aria-hidden="true" />Archived</Link> : null}
+            {current.access.orders.canEdit ? <Link className="workspace-menu-action" href="/admin/orders/trash" prefetch={false}><Trash2 aria-hidden="true" />Recently deleted</Link> : null}
+          </div>
+        </details>
+        {current.access.order_form.canView ? <Link className="btn-primary sb-wide-action" href="/admin/order-form" prefetch={false}><ClipboardList aria-hidden="true" />Order form</Link> : null}
+      </div>
+    </header>
+    {total > 1000 ? <p className="workspace-notice" role="status">Showing the latest 1,000 active orders. Export orders for the complete list.</p> : null}
     {shopifyImports.error ? <p className="workspace-notice warning">Shopify import status is unavailable. <Link href="/admin/orders/shopify" className="workspace-text-link">Review Shopify setup</Link></p> : (shopifyImports.count ?? 0) > 0 ? <p className="workspace-notice warning">{shopifyImports.count} Shopify import{shopifyImports.count === 1 ? '' : 's'} need attention. <Link href="/admin/orders/shopify" className="workspace-text-link">Review imports</Link></p> : null}
-    <AdminOrderWorkspace orders={rows} counts={counts} canArchive={current.isOwner} canEdit={current.access.orders.canEdit} initialQuery={typeof searchParams.q === 'string' ? searchParams.q : ''} initialStatus={typeof searchParams.status === 'string' && statuses.includes(searchParams.status) ? searchParams.status : ''} />
+    <AdminOrderWorkspace key={JSON.stringify([searchParams.q, searchParams.status])} viewer={current.user?.id} orders={rows} fullQueue={fullQueue} counts={counts} canArchive={current.isOwner} canEdit={current.access.orders.canEdit} initialQuery={typeof searchParams.q === 'string' ? searchParams.q : ''} initialStatus={typeof searchParams.status === 'string' && [...statuses, 'Open'].includes(searchParams.status) ? searchParams.status : ''} />
   </div>;
   timing.checkpoint('jsx_build');
-  const sample = timing.finish({ orders: rows.length, items: itemsResult.data?.length ?? 0 });
+  const sample = timing.finish({ orders: rows.length, items: rows.reduce((n, row) => n + (row.lines?.length ?? 0), 0) });
   return <>{sample ? <PagePerformanceMarker sample={sample} /> : null}{content}</>;
 }

@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 270 124" fill="none" stroke="#b8c3a0">
+  <defs>
+    <g id="sprig" stroke-width="1.3" stroke-linecap="round">
+      <path d="M0 1Q-1-6-6-4Q-5-2-1-2M0-1Q2-6 5-5Q4-1 0-1V4"/>
+    </g>
+  </defs>
+  <circle cx="200" cy="19" r="10" fill="#b8c3a0"/>
+  <path d="M0 57Q42 22 80 42T150 47Q211 21 270 53M176 54Q227 24 270 40" stroke-width="1.2"/>
+  <path fill="#b8c3a0" d="M133 75V26l-6-5 7-7 7 7-6 5v5h20l6 6-6 6h-20v33zm-2-44h-21l6 6-6 6h21" stroke="none"/>
+  <path d="M0 57Q83 63 136 80Q221 44 270 62M136 80Q162 90 180 126M0 64Q79 72 106 92T103 126M181 80Q216 64 270 64" stroke-width="1.4"/>
+  <path d="M0 57Q91 63 136 80Q167 94 180 125H99C151 93 76 73 0 60Z" fill="#b8c3a0"/>
+  <path d="M32 62Q170 78 141 125" stroke="#17372c" stroke-width="2" stroke-dasharray="7 8"/>
+  <g opacity=".8">
+    <use href="#sprig" x="11" y="86"/><use href="#sprig" x="28" y="88"/><use href="#sprig" x="48" y="92"/><use href="#sprig" x="68" y="96"/>
+    <use href="#sprig" x="22" y="100"/><use href="#sprig" x="42" y="105"/><use href="#sprig" x="62" y="111"/><use href="#sprig" x="10" y="115"/><use href="#sprig" x="31" y="120"/>
+    <use href="#sprig" x="190" y="93"/><use href="#sprig" x="207" y="90"/><use href="#sprig" x="226" y="86"/><use href="#sprig" x="247" y="83"/>
+    <use href="#sprig" x="198" y="109"/><use href="#sprig" x="220" y="104"/><use href="#sprig" x="242" y="100"/><use href="#sprig" x="265" y="96"/>
+  </g>
+</svg>

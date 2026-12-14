@@ -1190,7 +1190,7 @@ export default async function AdminInvoicingPage(props: { searchParams?: Promise
       <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
         <div>
           <span className="eyebrow">Finance</span>
-          <h1 className="mt-3 text-3xl font-semibold tracking-tight text-slate-950">Invoicing</h1>
+          <h1 className="page-title mt-3">Invoicing</h1>
           <p className="mt-2 max-w-2xl text-sm text-slate-500">Shipped orders from {QUICKBOOKS_INVOICING_START_LABEL} forward appear here until QuickBooks has an invoice.</p>
         </div>
         <div className="flex flex-col gap-2 sm:flex-row">

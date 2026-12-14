@@ -1,15 +1,16 @@
 export type QueryError = { message: string; code?: string };
-export type QueryPage<T> = { data: T[] | null; error: QueryError | null };
+export type QueryPage<T> = { data: T[] | null; error: QueryError | null; count?: number | null };
 
 /**
  * Read a complete, deterministically ordered query in bounded requests.
  * Callers must order by a unique key (or append one as a tie-breaker).
  * Continue until empty: the server may enforce a smaller page size than requested.
+ * Set exactCount only for queries using count: 'exact' to skip the final empty request.
  * Discard partial results on failure so reports cannot mistake them for full data.
  */
 export async function fetchAllPages<T>(
   fetchPage: (from: number, to: number) => PromiseLike<QueryPage<T>>,
-  { pageSize = 1000 }: { pageSize?: number } = {},
+  { pageSize = 1000, exactCount = false }: { pageSize?: number; exactCount?: boolean } = {},
 ): Promise<{ data: T[]; error: QueryError | null }> {
   if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > 1000) {
     throw new RangeError('Page size must be an integer between 1 and 1000.');
@@ -17,10 +18,11 @@ export async function fetchAllPages<T>(
   const rows: T[] = [];
   for (;;) {
     try {
-      const { data, error } = await fetchPage(rows.length, rows.length + pageSize - 1);
+      const { data, error, count } = await fetchPage(rows.length, rows.length + pageSize - 1);
       if (error) return { data: [], error };
       if (!data?.length) return { data: rows, error: null };
       rows.push(...data);
+      if (exactCount && count === rows.length) return { data: rows, error: null };
     } catch (error) {
       return { data: [], error: { message: error instanceof Error ? error.message : 'Unable to load all records.' } };
     }

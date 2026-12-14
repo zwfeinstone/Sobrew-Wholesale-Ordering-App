@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useTransition, Suspense, type ComponentProps, type FormEvent, type ReactNode } from 'react';
 import { getReportPreloadTarget } from '@/lib/report-navigation-policy';
+import { PageLoading } from '@/components/page-loading';
 
 type Request = { href: string; label: string; startedAt: number; kind: 'link' | 'filter' };
 type Navigation = {
@@ -101,10 +102,9 @@ export function AdminNavigationContent({ children }: { children: ReactNode }) {
   const pending = useContext(NavigationContext)?.pending;
   // This boundary stays above Next's child-route key. A route loading.tsx is
   // remounted on pathname changes and would replace useful previous content.
-  return <div className="admin-page-content" aria-busy={Boolean(pending)}><Suspense fallback={<section role="status" aria-live="polite" className="space-y-4">
-    <p className="text-sm font-medium text-slate-600">Loading workspace…</p>
-    <div aria-hidden="true" className="space-y-4 motion-safe:animate-pulse"><div className="h-14 rounded-xl bg-slate-100" /><div className="h-64 rounded-xl bg-slate-100" /></div>
-  </section>}>{children}</Suspense></div>;
+  return <div className="admin-page-content" id="workspace-content" tabIndex={-1} aria-busy={Boolean(pending)}>
+    <Suspense fallback={<PageLoading label="Loading workspace…" />}>{children}</Suspense>
+  </div>;
 }
 
 type NavigationLinkProps = Omit<ComponentProps<typeof Link>, 'href' | 'onNavigate' | 'prefetch'> & { href: string; label: string; prefetch?: boolean };

@@ -174,6 +174,19 @@ export async function verifiedRecoveryState(supabase: SupabaseClient<Database>):
   return { status: 'ready', flowId: marker.flowId, user: { id: data.user.id, email: data.user.email } };
 }
 
+export type RecoveryViewState =
+  | { status: 'pending'; flowId: string }
+  | { status: 'ready'; flowId: string; email?: string }
+  | { status: 'invalid' | 'unavailable' };
+
+// Explicit allowlist shared by the server-rendered page and local state endpoint.
+export async function getRecoveryViewState(): Promise<RecoveryViewState> {
+  const state = await getRecoveryState();
+  if (state.status === 'ready') return { status: 'ready', flowId: state.flowId, email: state.user.email };
+  if (state.status === 'pending') return { status: 'pending', flowId: state.flowId };
+  return { status: state.status };
+}
+
 export async function getRecoveryState(): Promise<RecoveryState> {
   try {
     const pending = await getPendingRecovery();

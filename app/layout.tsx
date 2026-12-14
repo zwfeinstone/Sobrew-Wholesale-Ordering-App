@@ -1,17 +1,13 @@
 import './globals.css';
 import './workspace.css';
+import './brand.css';
 import type { Metadata } from 'next';
-import { ReactNode } from 'react';
-import { Manrope } from 'next/font/google';
+import { Suspense, type ReactNode } from 'react';
 import AppTelemetry from '@/components/app-telemetry';
 import { ButtonPressLock } from '@/components/button-press-lock';
 import { NumberInputScrollGuard } from '@/components/number-input-scroll-guard';
+import { PageLoading } from '@/components/page-loading';
 import { SaveScrollRestoration } from '@/components/save-scroll-restoration';
-
-const manrope = Manrope({
-  subsets: ['latin'],
-  variable: '--font-sans',
-});
 
 const appUrl = 'https://app.sobrew.com';
 const title = 'Sobrew Coffee Wholesale Ordering Portal';
@@ -75,12 +71,14 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en" className={manrope.variable}>
+    <html lang="en">
       <body>
         <ButtonPressLock />
         <NumberInputScrollGuard />
         <SaveScrollRestoration />
-        {children}
+        <Suspense fallback={<main className="mx-auto max-w-3xl px-5 py-12"><PageLoading label="Opening Sobrew…" /></main>}>
+          {children}
+        </Suspense>
         <AppTelemetry />
       </body>
     </html>

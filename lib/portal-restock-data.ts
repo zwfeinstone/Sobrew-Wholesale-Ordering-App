@@ -4,7 +4,6 @@ import type {
   PortalRestockProduct,
 } from '@/components/portal-restock-workspace';
 import { reconcileCartItems } from '@/lib/cart';
-import { nextRecurringOrderDate } from '@/lib/recurring';
 import type { CustomerStockBalance } from '@/lib/customer-stock';
 import { formatAppDate, usd } from '@/lib/utils';
 
@@ -32,35 +31,16 @@ export type RecentOrderRow = {
   order_items: RecentOrderItemRow[] | null;
 };
 
-export type RecurringOrderRow = {
-  frequency: string;
-  created_at: string | null;
-  last_generated_at: string | null;
-};
-
-export type PortalRestockData = {
-  products: PortalRestockProduct[];
-  recentOrder: PortalRecentOrder | null;
-  recurringSummary: PortalRecurringSummary;
-};
-
 function formatShortDate(value: string | null | undefined) {
   return formatAppDate(value, 'recently', { month: 'short', day: 'numeric' });
 }
 
-export function buildPortalRestockData({
-  productRows,
-  recentOrder,
-  recurringOrderRows,
-  customerStockBalances = [],
-}: {
-  productRows: PortalProductRow[];
-  recentOrder: RecentOrderRow | null;
-  recurringOrderRows: RecurringOrderRow[];
-  customerStockBalances?: CustomerStockBalance[];
-}): PortalRestockData {
+export function buildRestockProducts(
+  productRows: PortalProductRow[],
+  customerStockBalances: CustomerStockBalance[] = [],
+): PortalRestockProduct[] {
   const stockByProductId = new Map(customerStockBalances.map((balance) => [balance.product_id, balance]));
-  const products: PortalRestockProduct[] = productRows.map((product) => ({
+  return productRows.map((product) => ({
     product_id: product.product_id,
     name: product.name,
     description: product.description,
@@ -69,9 +49,15 @@ export function buildPortalRestockData({
     price_cents: product.current_price_cents,
     ...(stockByProductId.has(product.product_id) ? { customer_stock: stockByProductId.get(product.product_id) } : {}),
   }));
-  const currentProductMap = new Map(productRows.map((product) => [product.product_id, product]));
+}
 
-  const validOrderItems = (recentOrder?.order_items ?? []).filter(
+export function buildRecentOrderSummary(
+  recentOrder: RecentOrderRow | null,
+  products: PortalRestockProduct[],
+): PortalRecentOrder | null {
+  if (!recentOrder) return null;
+  const currentProductMap = new Map(products.map((product) => [product.product_id, product]));
+  const validOrderItems = (recentOrder.order_items ?? []).filter(
     (item) => Number.isInteger(item.qty) && item.qty > 0
   );
   const availableItems = reconcileCartItems(validOrderItems.flatMap((item) => {
@@ -82,7 +68,7 @@ export function buildPortalRestockData({
     return [{
       product_id: item.product_id,
       name: product.name,
-      price_cents: product.current_price_cents,
+      price_cents: product.price_cents,
       qty,
     }];
   }), products).items;
@@ -92,31 +78,21 @@ export function buildPortalRestockData({
     (sum, item) => sum + item.qty * item.price_cents,
     0
   );
-  const historicalSubtotalCents = Math.max(0, Math.trunc(Number(recentOrder?.subtotal_cents) || 0));
-
-  const recentOrderSummary: PortalRecentOrder | null = recentOrder
-    ? {
-        createdAtLabel: formatShortDate(recentOrder.created_at),
-        historicalSubtotalLabel: usd(historicalSubtotalCents),
-        itemCount: availableItemCount,
-        items: availableItems,
-        reorderSubtotalLabel: usd(reorderSubtotalCents),
-        reorderTotalChanged: reorderSubtotalCents !== historicalSubtotalCents,
-        unavailableItemCount: Math.max(0, originalItemCount - availableItemCount),
-      }
-    : null;
-
-  const nextDates = recurringOrderRows
-    .map((order) => nextRecurringOrderDate(order.frequency, order.last_generated_at ?? order.created_at))
-    .filter((date): date is Date => Boolean(date))
-    .sort((left, right) => left.getTime() - right.getTime());
-
+  const historicalSubtotalCents = Math.max(0, Math.trunc(Number(recentOrder.subtotal_cents) || 0));
   return {
-    products,
-    recentOrder: recentOrderSummary,
-    recurringSummary: {
-      activeCount: recurringOrderRows.length,
-      nextDateLabel: nextDates[0] ? formatAppDate(nextDates[0], 'Unknown', { month: 'short', day: 'numeric' }) : null,
-    },
+    createdAtLabel: formatShortDate(recentOrder.created_at),
+    historicalSubtotalLabel: usd(historicalSubtotalCents),
+    itemCount: availableItemCount,
+    items: availableItems,
+    reorderSubtotalLabel: usd(reorderSubtotalCents),
+    reorderTotalChanged: reorderSubtotalCents !== historicalSubtotalCents,
+    unavailableItemCount: Math.max(0, originalItemCount - availableItemCount),
+  };
+}
+
+export function buildRecurringSummary(activeCount: number, nextRunAt: string | null): PortalRecurringSummary {
+  return {
+    activeCount,
+    nextDateLabel: nextRunAt ? formatAppDate(nextRunAt, 'Unknown', { month: 'short', day: 'numeric' }) : null,
   };
 }

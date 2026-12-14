@@ -351,12 +351,15 @@ export default async function ProductionPage(
       {toast === 'production_void_error' ? <StatusToast message="Unable to void production run. No inventory was changed." tone="error" /> : null}
 
       <section className="panel">
-        <span className="eyebrow">Production</span>
-        <h1 className="page-title mt-4">Add sellable inventory</h1>
-        <p className="page-subtitle mt-3">Choose a product recipe, confirm the run, and snapshot materials, fixed costs, and labor into finished COGS.</p>
+        <h1 className="page-title">Production</h1>
+        <p className="page-subtitle">Choose a recipe and quantity to preview costs before recording a run.</p>
+        <nav aria-label="Production tasks" className="staff-section-links">
+          <a href="#plan-run">Record production</a>
+          <a href="#recent-runs">Recent runs and costs</a>
+        </nav>
       </section>
 
-      <section className="card space-y-5">
+      <section id="plan-run" className="card space-y-5">
         <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
           <div>
             <span className="eyebrow">Plan Run</span>
@@ -460,7 +463,7 @@ export default async function ProductionPage(
         )}
       </section>
 
-      <section className="card space-y-4">
+      <section id="recent-runs" className="card space-y-4">
         <div>
           <span className="eyebrow">Recent Runs</span>
           <h2 className="mt-3 text-2xl font-semibold tracking-tight text-slate-950">COGS snapshots</h2>

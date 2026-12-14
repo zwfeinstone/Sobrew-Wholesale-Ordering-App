@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { ArrowRight, Check, MapPin, PackageCheck, ReceiptText } from 'lucide-react';
+import { ArrowRight, Check } from 'lucide-react';
 import { formatAppDateTime, usd } from '@/lib/utils';
 
 type OrderConfirmationProps = {
@@ -7,6 +7,7 @@ type OrderConfirmationProps = {
   createdAt: string | null;
   subtotalCents: number;
   itemCount: number;
+  noInvoice?: boolean;
   recurringStatus: 'none' | 'created' | 'error';
   shipping: {
     shipping_name: string | null;
@@ -18,7 +19,7 @@ type OrderConfirmationProps = {
   };
 };
 
-export default function OrderConfirmation({ orderId, createdAt, subtotalCents, itemCount, recurringStatus, shipping }: OrderConfirmationProps) {
+export default function OrderConfirmation({ orderId, createdAt, subtotalCents, itemCount, recurringStatus, shipping, noInvoice = false }: OrderConfirmationProps) {
   const addressLines = [
     shipping.shipping_address1,
     shipping.shipping_address2,
@@ -26,37 +27,28 @@ export default function OrderConfirmation({ orderId, createdAt, subtotalCents, i
   ].filter(Boolean);
 
   return (
-    <section className="order-confirmation" aria-labelledby="order-confirmation-heading">
-      <div className="order-confirmation-main">
-        <div className="order-confirmation-check" aria-hidden="true"><Check size={34} strokeWidth={2.5} /></div>
-        <p className="order-confirmation-kicker">Received by Sobrew</p>
-        <h1 id="order-confirmation-heading">Your order is placed.</h1>
-        <p className="order-confirmation-message">Thank you! We have your order and will take it from here.</p>
-        <p className="order-confirmation-reassurance" role="status">Your order is saved. There’s no need to submit it again.</p>
-
-        <dl className="order-confirmation-receipt">
-          <div><dt>Order number</dt><dd>#{orderId.slice(0, 8)}</dd></div>
-          <div><dt>Placed on</dt><dd>{formatAppDateTime(createdAt)}</dd></div>
-          <div><dt>Order subtotal · {itemCount} item{itemCount === 1 ? '' : 's'}</dt><dd>{usd(subtotalCents)}</dd></div>
-        </dl>
-      </div>
-
-      <div className="order-confirmation-next">
-        <div className="order-confirmation-step">
-          <PackageCheck size={21} aria-hidden="true" />
-          <div><h2>What happens next</h2><p>Our team will prepare your order. You can follow its progress in Orders.</p></div>
+    <section className="portal-receipt" aria-labelledby="order-confirmation-heading">
+      <div className="receipt-hills" aria-hidden="true"><Check size={36} strokeWidth={3} /></div>
+      <h1 className="portal-title" id="order-confirmation-heading">Order placed</h1>
+      <p className="receipt-number">Order #{orderId.slice(0, 8)}</p>
+      <p className="receipt-date">{formatAppDateTime(createdAt)}</p>
+      <p className="receipt-saved" role="status">Your order is saved. There’s no need to submit it again.</p>
+      <dl>
+        <div>
+          <dt>Order subtotal · {itemCount} item{itemCount === 1 ? '' : 's'}</dt>
+          <dd><strong>{usd(subtotalCents)}</strong></dd>
         </div>
-        <div className="order-confirmation-step">
-          <ReceiptText size={21} aria-hidden="true" />
-          <div><h2>Invoicing</h2><p>No payment was collected at checkout. We’ll send an invoice when your order is processed.</p></div>
-        </div>
-        {addressLines.length ? (
-          <div className="order-confirmation-step">
-            <MapPin size={21} aria-hidden="true" />
-            <div><h2>Delivering to</h2><address>{shipping.shipping_name ? <strong>{shipping.shipping_name}</strong> : null}{addressLines.map((line, index) => <span key={index}>{line}</span>)}</address></div>
+        {addressLines.length || shipping.shipping_name ? (
+          <div>
+            <dt>Delivery location</dt>
+            <dd><address>{shipping.shipping_name ? <strong>{shipping.shipping_name}</strong> : null}{addressLines.map((line, index) => <span key={index}>{line}</span>)}</address></dd>
           </div>
         ) : null}
-      </div>
+        <div>
+          <dt>Order type</dt>
+          <dd>{recurringStatus === 'created' ? 'Recurring' : 'One-time'}</dd>
+        </div>
+      </dl>
 
       {recurringStatus !== 'none' ? (
         <div className={`order-confirmation-recurring${recurringStatus === 'error' ? ' order-confirmation-recurring-warning' : ''}`} role={recurringStatus === 'error' ? 'alert' : undefined}>
@@ -66,9 +58,15 @@ export default function OrderConfirmation({ orderId, createdAt, subtotalCents, i
         </div>
       ) : null}
 
-      <div className="order-confirmation-footer">
-        <p>You’re all set. You can safely leave this page.</p>
-        <Link className="btn-primary" href="/portal/orders">View my orders <ArrowRight size={17} aria-hidden="true" /></Link>
+      <p>{noInvoice
+        ? 'No additional invoice is required for this order.'
+        : subtotalCents === 0
+          ? 'No payment was collected. Deliveries from a purchased batch need no additional invoice.'
+          : 'No payment was collected. We’ll send an invoice or receipt when we process your order.'}</p>
+      <Link className="btn-primary" href="#order-summary">View order</Link>
+      <div className="receipt-links">
+        <Link className="portal-text-link" href="/portal">Back to Restock</Link>
+        <Link className="portal-text-link" href="/portal/orders">View my orders</Link>
       </div>
     </section>
   );

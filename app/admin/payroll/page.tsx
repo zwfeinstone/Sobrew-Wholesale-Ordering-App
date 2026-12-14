@@ -2525,7 +2525,7 @@ export default async function PayrollPage(
 
       <header className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-3xl font-semibold tracking-tight text-slate-950">Payroll</h1>
+          <h1 className="page-title">Payroll</h1>
           <p className="mt-1 text-sm text-slate-600">One place to approve shifts and record payroll.</p>
         </div>
         <div className="flex items-center gap-3">

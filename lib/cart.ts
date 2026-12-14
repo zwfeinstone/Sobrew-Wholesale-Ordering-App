@@ -10,7 +10,11 @@ export type CartItem = {
   qty: number;
 };
 
-export type CartProductSnapshot = Omit<CartItem, 'qty'> & { customer_stock?: CustomerStockBalance };
+export type CartProductSnapshot = Omit<CartItem, 'qty'> & {
+  customer_stock?: CustomerStockBalance;
+  image_url?: string | null;
+  category?: string | null;
+};
 
 /** Maximum for this row after accounting for other variants from the same batch. */
 export function cartProductQuantityLimit(
@@ -159,11 +163,13 @@ export function setCartItemQuantity(
   const normalizedQty = Number.isFinite(quantity)
     ? Math.min(cartProductQuantityLimit(product, items, products), Math.max(0, Math.trunc(quantity)))
     : 0;
-  const withoutProduct = items.filter((item) => item.product_id !== product.product_id);
-  if (normalizedQty === 0) return withoutProduct;
+  if (normalizedQty === 0) return items.filter((item) => item.product_id !== product.product_id);
 
-  return normalizeCartItems([
-    ...withoutProduct,
-    { ...product, qty: normalizedQty },
-  ]);
+  // Keep the row under the pointer when editing a multi-item order.
+  const updated = { ...product, qty: normalizedQty };
+  const index = items.findIndex((item) => item.product_id === product.product_id);
+  const next = [...items];
+  if (index === -1) next.push(updated);
+  else next[index] = updated;
+  return normalizeCartItems(next);
 }

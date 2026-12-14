@@ -43,7 +43,7 @@ export default function InventoryReceiptForm({
   const costs = calculateReceiptCosts({ quantity, totalItemCost, freightCost, miscellaneousCost });
 
   return (
-    <form action={action} className="card space-y-4">
+    <form id="receive-stock" action={action} className="card space-y-4">
       <div>
         <span className="eyebrow">Receive</span>
         <h2 className="mt-3 text-2xl font-semibold tracking-tight text-slate-950">Receive purchased inventory</h2>

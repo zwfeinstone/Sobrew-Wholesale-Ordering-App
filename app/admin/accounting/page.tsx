@@ -412,11 +412,13 @@ function AccountingNav({
   start: string;
 }) {
   return (
-    <section className="card">
-      <div className="grid gap-2 md:grid-cols-4 xl:grid-cols-8">
+    <section className="accounting-views">
+      <nav className="staff-section-links" aria-label="Accounting sections">
         {ACCOUNTING_VIEWS.map((view) => (
           <Link
             key={view.id}
+            prefetch={false}
+            aria-current={activeView === view.id ? 'page' : undefined}
             href={accountingViewHref({ end, start, view: view.id })}
             className={`rounded-xl border px-4 py-3 text-sm font-semibold transition-all duration-200 ${
               activeView === view.id
@@ -427,8 +429,8 @@ function AccountingNav({
             {view.label}
           </Link>
         ))}
-        <Link href={`/admin/accounting/shopify?${new URLSearchParams({ start, end })}`} className="rounded-xl border border-slate-200 bg-white/70 px-4 py-3 text-sm font-semibold text-slate-700 hover:border-teal-200 hover:text-teal-800">Shopify reconciliation</Link>
-      </div>
+        <Link prefetch={false} href={`/admin/accounting/shopify?${new URLSearchParams({ start, end })}`} className="rounded-xl border border-slate-200 bg-white/70 px-4 py-3 text-sm font-semibold text-slate-700 hover:border-teal-200 hover:text-teal-800">Shopify reconciliation</Link>
+      </nav>
     </section>
   );
 }

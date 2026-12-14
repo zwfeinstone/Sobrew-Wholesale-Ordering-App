@@ -1,8 +1,10 @@
 'use client';
 
-import Image from 'next/image';
+import { ProductThumbnail } from '@/components/product-thumbnail';
 import Link from 'next/link';
-import { memo, useDeferredValue, useEffect, useMemo, useState } from 'react';
+import { memo, type ReactNode, useDeferredValue, useMemo, useState } from 'react';
+import { ArrowRight, CalendarSync, ChevronDown, History, Search, ShoppingBag, X } from 'lucide-react';
+import { usd } from '@/lib/utils';
 import { CustomerStockSummary } from '@/components/customer-stock-summary';
 import { CustomerStockRefresh } from '@/components/customer-stock-refresh';
 import type { CustomerStockBalance } from '@/lib/customer-stock';
@@ -12,6 +14,7 @@ import {
   ReorderButton,
   useCart,
   type Item,
+  type CartProductSnapshot,
 } from '@/components/cart-client';
 import {
   PRODUCT_CATEGORY_OPTIONS,
@@ -52,18 +55,13 @@ type PortalRestockWorkspaceProps = {
   cartStorageKey: string;
   centerName: string;
   products: PortalRestockProduct[];
-  recentOrder: PortalRecentOrder | null;
-  recurringSummary: PortalRecurringSummary;
+  recentOrder?: PortalRecentOrder | null;
+  recurringSummary?: PortalRecurringSummary;
+  recentOrderSlot?: ReactNode;
+  recurringSummarySlot?: ReactNode;
 };
 
-const DEFAULT_PRODUCT_IMAGE_SRC = '/sobrew-product-default.png';
 const productNameCollator = new Intl.Collator('en-US', { numeric: true, sensitivity: 'base' });
-
-function greetingForHour(hour: number) {
-  if (hour < 12) return 'Good morning';
-  if (hour < 17) return 'Good afternoon';
-  return 'Good evening';
-}
 
 function productMatchesSearch(product: PortalRestockProduct, query: string) {
   if (!query) return true;
@@ -89,96 +87,141 @@ const RestockProductRow = memo(function RestockProductRow({ product, products, s
   storageKey: string;
 }) {
   return (
-    <article className={`restock-product-row${product.customer_stock ? ' has-customer-stock' : ''}`}>
-      <div className="restock-product-image">
-        <Image
-          src={product.image_url || DEFAULT_PRODUCT_IMAGE_SRC}
-          alt=""
-          width={80}
-          height={80}
-          sizes="80px"
-          className="h-full w-full object-contain"
-        />
-      </div>
-      <div className="restock-product-copy">
+    <article className="guide-row">
+      <ProductThumbnail
+        className="guide-photo"
+        src={product.image_url}
+        name={product.name}
+        category={product.category}
+        width={88}
+        height={88}
+        sizes="(max-width: 640px) 58px, 88px"
+      />
+      <div className="guide-info">
         <h3>{product.name}</h3>
         <p>{product.description || productCategoryLabel(product.category)}</p>
       </div>
-      <p className="restock-product-price">${(product.price_cents / 100).toFixed(2)}{product.customer_stock ? <span className="block text-xs font-normal text-teal-800">Purchased batch</span> : null}</p>
+      <p className="guide-price">
+        {usd(product.price_cents)}
+        {product.customer_stock ? <small>Purchased batch</small> : null}
+      </p>
       <CatalogQuantityControl compact product={product} products={products} storageKey={storageKey} />
       {product.customer_stock ? <CustomerStockSummary balance={product.customer_stock} /> : null}
     </article>
   );
 });
 
-function RestockOrderSidebar({ storageKey }: { storageKey: string }) {
+function RestockOrderSidebar({ storageKey, products }: { storageKey: string; products: PortalRestockProduct[] }) {
   const { itemCount, items, subtotalCents } = useCart(storageKey);
+  const byId = useMemo(() => new Map(products.map((product) => [product.product_id, product])), [products]);
+  const count = `${itemCount} item${itemCount === 1 ? '' : 's'}`;
+  const review = <>Review order <ArrowRight size={20} aria-hidden="true" /></>;
 
   return (
-    <aside className="restock-order-sidebar" aria-labelledby="restock-order-heading">
-      <div className="restock-order-sidebar-card">
-        <p className="restock-order-kicker">Your order</p>
-        <h2 id="restock-order-heading" className="sr-only">Current order</h2>
+    <>
+      <aside className="guide-summary" aria-labelledby="restock-order-heading">
+        <div className="guide-summary-heading">
+          <ShoppingBag aria-hidden="true" />
+          <h2 id="restock-order-heading">Your order</h2>
+          <span>{count}</span>
+        </div>
         {!items.length ? (
-          <div className="restock-order-empty">
-            <p>Your order is ready when you are.</p>
-            <span>Add products to see them here.</span>
-          </div>
+          <p className="guide-empty">Add products to see them here.</p>
         ) : (
-          <div className="restock-order-items">
-            {items.map((item) => (
-              <div key={item.product_id} className="restock-order-item">
-                <span>{item.name}</span>
-                <strong>{item.qty}</strong>
-              </div>
-            ))}
-          </div>
+          <ul className="guide-lines">
+            {items.map((item) => {
+              const category = byId.get(item.product_id)?.category;
+              return (
+                <li key={item.product_id}>
+                  <span>{item.qty} × {item.name}</span>
+                  <strong>{usd(item.price_cents * item.qty)}</strong>
+                  {category ? <small>{productCategoryLabel(category)} · {usd(item.price_cents)} each</small> : null}
+                </li>
+              );
+            })}
+          </ul>
         )}
-        <div className="restock-order-total" aria-live="polite">
-          <span>{itemCount} item{itemCount === 1 ? '' : 's'}</span>
-          <strong>${(subtotalCents / 100).toFixed(2)}</strong>
+        <div className="guide-subtotal" aria-live="polite">
+          <span>Subtotal</span><strong>{usd(subtotalCents)}</strong>
         </div>
         {itemCount ? (
-          <Link className="btn-primary restock-review-button" href="/portal/cart">Review order</Link>
+          <Link className="btn-primary" href="/portal/cart">{review}</Link>
         ) : (
-          <button className="btn-primary restock-review-button" type="button" disabled>Review order</button>
+          <button className="btn-primary" type="button" disabled>{review}</button>
         )}
-      </div>
-    </aside>
+        <p className="guide-hint">You can edit quantities before placing your order.</p>
+      </aside>
+      {itemCount ? (
+        <Link className="btn-primary guide-mobile-review" href="/portal/cart">
+          <span aria-live="polite">{count} · {usd(subtotalCents)}</span>
+          <span>{review}</span>
+        </Link>
+      ) : null}
+    </>
   );
 }
 
-function RestockMobileReview({ storageKey }: { storageKey: string }) {
-  const { itemCount, subtotalCents } = useCart(storageKey);
-  if (!itemCount) return null;
-
+export function RestockRecentOrder({ recentOrder, products, cartStorageKey }: {
+  recentOrder: PortalRecentOrder | null;
+  products: CartProductSnapshot[];
+  cartStorageKey: string;
+}) {
+  if (!recentOrder) return <p className="restock-recent">Choose products below to build your first order.</p>;
+  const { itemCount, unavailableItemCount, reorderTotalChanged } = recentOrder;
   return (
-    <div className="restock-mobile-review" aria-live="polite">
-      <div>
-        <strong>{itemCount} item{itemCount === 1 ? '' : 's'}</strong>
-        <span>${(subtotalCents / 100).toFixed(2)}</span>
+    <section className="restock-recent" aria-label="Last order">
+      <History size={24} aria-hidden="true" />
+      <div className="restock-recent-copy">
+        <strong>Last order</strong>
+        <span>{recentOrder.createdAtLabel} · {itemCount + unavailableItemCount} item{itemCount + unavailableItemCount === 1 ? '' : 's'} · {recentOrder.historicalSubtotalLabel}</span>
+        {!itemCount ? <small>Products from this order are currently unavailable.</small> :
+          reorderTotalChanged || unavailableItemCount > 0 ? (
+            <small>
+              {itemCount} available · {recentOrder.reorderSubtotalLabel} at today’s prices
+              {unavailableItemCount > 0 ? ` · ${unavailableItemCount} unavailable` : ''}
+            </small>
+          ) : null}
       </div>
-      <Link className="btn-primary" href="/portal/cart">Review order</Link>
-    </div>
+      {itemCount ? (
+        <ReorderButton
+          className="btn-secondary"
+          items={recentOrder.items}
+          products={products}
+          label="Reorder"
+          storageKey={cartStorageKey}
+        />
+      ) : <Link className="btn-secondary" href="/portal/orders">View orders</Link>}
+    </section>
+  );
+}
+
+export function RestockRecurringSummary({ recurringSummary }: { recurringSummary: PortalRecurringSummary }) {
+  const { activeCount, nextDateLabel } = recurringSummary;
+  return (
+    <section className="restock-recurring" aria-label="Recurring shipment summary">
+      <CalendarSync aria-hidden="true" size={22} />
+      <p>
+        {nextDateLabel ? (
+          <>{activeCount > 1 ? `${activeCount} active · ` : ''}Next recurring order · {nextDateLabel}</>
+        ) : activeCount > 0 ? `${activeCount} active recurring shipment${activeCount === 1 ? '' : 's'}` : 'No active recurring shipments'}
+      </p>
+      <Link className="portal-text-link" href="/portal/recurring-orders">Manage<span className="sr-only"> recurring orders</span></Link>
+    </section>
   );
 }
 
 export function PortalRestockWorkspace({
   isAdmin = false,
   cartStorageKey,
-  centerName,
   products,
-  recentOrder,
+  recentOrder = null,
   recurringSummary,
+  recentOrderSlot,
+  recurringSummarySlot,
 }: PortalRestockWorkspaceProps) {
-  const [greeting, setGreeting] = useState('Welcome back');
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<ProductCategoryGroup | 'all'>('all');
   const deferredQuery = useDeferredValue(query.trim().toLocaleLowerCase());
-
-  useEffect(() => {
-    setGreeting(greetingForHour(new Date().getHours()));
-  }, []);
 
   const availableCategories = useMemo(() => categoryOptions(products), [products]);
   const sortedProducts = useMemo(
@@ -207,124 +250,42 @@ export function PortalRestockWorkspace({
     return [...groups.entries()];
   }, [filteredProducts]);
 
-  const productSnapshots = useMemo(
-    () => products.map(({ product_id, name, price_cents, customer_stock }) => ({ product_id, name, price_cents, customer_stock })),
-    [products]
-  );
-
   return (
-    <div className="restock-workspace">
-      <CustomerStockRefresh enabled={products.some((product) => Boolean(product.customer_stock))} />
-      <CartCatalogSync products={productSnapshots} storageKey={cartStorageKey} />
-
-      <section className="restock-welcome" aria-labelledby="restock-title">
-        <div className="min-w-0">
-          <p className="restock-greeting">{greeting}{centerName ? `, ${centerName}` : ''}</p>
-          <h1 id="restock-title" className="restock-title">Build this week&apos;s restock.</h1>
-        </div>
-        {recentOrder ? (
-          <div className="recent-order-action">
-            <div className="min-w-0">
-              <p className="recent-order-label">
-                Last order · {recentOrder.createdAtLabel} · {recentOrder.historicalSubtotalLabel}
-              </p>
-              {recentOrder.itemCount > 0 ? (
-                <p className="recent-order-total">
-                  {recentOrder.itemCount} item{recentOrder.itemCount === 1 ? '' : 's'} ready
-                  {recentOrder.reorderTotalChanged || recentOrder.unavailableItemCount > 0
-                    ? ` · ${recentOrder.reorderSubtotalLabel} at today’s prices`
-                    : ''}
-                  {recentOrder.unavailableItemCount > 0
-                    ? ` · ${recentOrder.unavailableItemCount} unavailable`
-                    : ''}
-                </p>
-              ) : (
-                <p className="recent-order-total">Products from this order are not currently available.</p>
-              )}
-            </div>
-            {recentOrder.itemCount > 0 ? (
-              <ReorderButton
-                className="btn-primary recent-order-button"
-                items={recentOrder.items}
-                products={productSnapshots}
-                label="Reorder & review"
-                storageKey={cartStorageKey}
+    <div className="order-guide">
+      <CustomerStockRefresh cartStorageKey={cartStorageKey} products={products} enabled={products.some((product) => Boolean(product.customer_stock))} />
+      <CartCatalogSync products={products} storageKey={cartStorageKey} />
+      <div className="guide-heading">
+        <h1 className="portal-title">Restock</h1>
+        {recentOrderSlot ?? <RestockRecentOrder recentOrder={recentOrder} products={products} cartStorageKey={cartStorageKey} />}
+        {recurringSummarySlot ?? (recurringSummary ? <RestockRecurringSummary recurringSummary={recurringSummary} /> : null)}
+      </div>
+      <div className="guide-layout">
+        <div className="guide-catalog">
+          <section className="guide-filters" aria-label="Filter products">
+            <div className="guide-search">
+              <Search aria-hidden="true" size={20} />
+              <label className="sr-only" htmlFor="restock-search">Search products</label>
+              <input
+                id="restock-search"
+                type="search"
+                placeholder="Search products"
+                value={query}
+                maxLength={80}
+                onChange={(event) => setQuery(event.target.value)}
               />
-            ) : (
-              <Link className="btn-secondary recent-order-button inline-flex" href="/portal/orders">
-                View orders
-              </Link>
-            )}
-          </div>
-        ) : (
-          <p className="restock-first-order">Choose products below to build your first order.</p>
-        )}
-      </section>
-
-      <section
-        aria-label="Recurring shipment summary"
-        className="subtle-panel flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm"
-      >
-        <div className="min-w-0">
-          <p className="font-semibold text-slate-950">
-            {recurringSummary.activeCount > 0
-              ? `${recurringSummary.activeCount} active recurring shipment${recurringSummary.activeCount === 1 ? '' : 's'}`
-              : 'No active recurring shipments'}
-          </p>
-          {recurringSummary.nextDateLabel ? (
-            <p className="mt-0.5 text-slate-500">Next expected order · {recurringSummary.nextDateLabel}</p>
-          ) : null}
-        </div>
-        <Link className="font-semibold text-teal-800 underline-offset-4 hover:underline" href="/portal/recurring-orders">
-          Manage recurring
-        </Link>
-      </section>
-
-      <section className="restock-filter-bar" aria-label="Filter products">
-        <div className="restock-search-wrap">
-          <svg aria-hidden="true" className="restock-search-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.8">
-            <path strokeLinecap="round" strokeLinejoin="round" d="m21 21-4.35-4.35m1.35-5.4a6.75 6.75 0 1 1-13.5 0 6.75 6.75 0 0 1 13.5 0Z" />
-          </svg>
-          <label className="sr-only" htmlFor="restock-search">Search products</label>
-          <input
-            id="restock-search"
-            className="restock-search"
-            type="search"
-            placeholder="Search products…"
-            value={query}
-            onChange={(event) => setQuery(event.target.value.slice(0, 80))}
-          />
-          {query ? (
-            <button className="restock-search-clear" type="button" onClick={() => setQuery('')}>
-              Clear<span className="sr-only"> product search</span>
-            </button>
-          ) : null}
-        </div>
-        <div className="restock-category-tabs" role="group" aria-label="Product category">
-          <button
-            aria-pressed={category === 'all'}
-            className={`restock-category-tab ${category === 'all' ? 'is-active' : ''}`}
-            type="button"
-            onClick={() => setCategory('all')}
-          >
-            All
-          </button>
-          {availableCategories.map((option) => (
-            <button
-              key={option.value}
-              aria-pressed={category === option.value}
-              className={`restock-category-tab ${category === option.value ? 'is-active' : ''}`}
-              type="button"
-              onClick={() => setCategory(option.value)}
-            >
-              {option.label}
-            </button>
-          ))}
-        </div>
-      </section>
-
-      <div id="catalog-start" className="restock-layout">
-        <div className="restock-catalog" aria-label="Product catalog">
+              {query ? (
+                <button type="button" aria-label="Clear product search" onClick={() => setQuery('')}><X size={18} aria-hidden="true" /></button>
+              ) : null}
+            </div>
+            <label className="guide-category">
+              <span className="sr-only">Product category</span>
+              <select value={category} onChange={(event) => setCategory(event.target.value as ProductCategoryGroup | 'all')}>
+                <option value="all">All categories</option>
+                {availableCategories.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+              </select>
+              <ChevronDown size={18} aria-hidden="true" />
+            </label>
+          </section>
           <p className="sr-only" aria-live="polite">
             {filteredProducts.length} product{filteredProducts.length === 1 ? '' : 's'} shown.
           </p>
@@ -346,12 +307,12 @@ export function PortalRestockWorkspace({
             </div>
           ) : null}
           {groupedProducts.map(([groupCategory, groupProducts]) => (
-            <section key={groupCategory} className="restock-product-group" aria-labelledby={`category-${groupCategory}`}>
-              <div className="restock-product-group-heading">
+            <section key={groupCategory} className="guide-group" aria-labelledby={`category-${groupCategory}`}>
+              <div className="guide-group-heading">
                 <h2 id={`category-${groupCategory}`}>{groupCategory === UNCATEGORIZED_PRODUCT_CATEGORY ? 'Other products' : productCategoryLabel(groupCategory)}</h2>
                 <span>{groupProducts.length}</span>
               </div>
-              <div className="restock-product-list">
+              <div className="guide-products">
                 {groupProducts.map((product) => (
                   <RestockProductRow key={product.product_id} product={product} products={products} storageKey={cartStorageKey} />
                 ))}
@@ -360,10 +321,8 @@ export function PortalRestockWorkspace({
           ))}
         </div>
 
-        <RestockOrderSidebar storageKey={cartStorageKey} />
+        <RestockOrderSidebar storageKey={cartStorageKey} products={products} />
       </div>
-
-      <RestockMobileReview storageKey={cartStorageKey} />
     </div>
   );
 }

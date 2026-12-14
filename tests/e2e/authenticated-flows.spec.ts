@@ -59,7 +59,7 @@ test('customer can reach Quick Restock and use its search by keyboard', async ({
 
   await signIn(page, customer!);
   await expect(page).toHaveURL(/\/portal(?:\?.*)?$/);
-  await expect(page.getByRole('heading', { name: /Build this week.s restock/i })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /^Restock$/i })).toBeVisible();
   await expectNoSeriousAccessibilityViolations(page);
   const search = page.getByLabel('Search products');
   await search.focus();
@@ -70,7 +70,7 @@ test('customer can reach Quick Restock and use its search by keyboard', async ({
   const addButton = page.getByRole('button', { name: /^Add .* to order$/i }).first();
   await expect(addButton).toBeVisible();
   await addButton.click();
-  await page.locator('a:visible').filter({ hasText: /^Review order$/ }).first().click();
+  await page.locator('a:visible').filter({ hasText: /Review order/ }).first().click();
 
   const quantity = page.getByLabel(/^Quantity for /).first();
   await quantity.fill('');

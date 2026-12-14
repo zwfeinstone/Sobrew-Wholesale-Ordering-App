@@ -80,6 +80,11 @@ describe('restock cart updates', () => {
     expect(setCartItemQuantity([sunrise, filters], sunrise, 0)).toEqual([filters]);
   });
 
+  it('keeps an edited row in place without saving catalog images in the draft', () => {
+    const updated = setCartItemQuantity([sunrise, filters], { ...sunrise, image_url: '/sunrise.png' }, 12);
+    expect(updated).toEqual([{ ...sunrise, qty: 12 }, filters]);
+  });
+
   it('caps stored bag requests to availability without persisting stale stock balances', () => {
     const product = {
       product_id: 'custom-bags', name: 'Custom 8-ounce bags', price_cents: 0,
@@ -116,7 +121,7 @@ describe('shared Ground and Whole Bean inventory', () => {
   it('caps add and edit against the other variant without persisting balance metadata', () => {
     const items = setCartItemQuantity([line(ground, 600)], whole, 500, products);
     expect(items).toEqual([line(ground, 600), line(whole, 400)]);
-    expect(setCartItemQuantity(items, ground, 900, products)).toEqual([line(whole, 400), line(ground, 600)]);
+    expect(setCartItemQuantity(items, ground, 900, products)).toEqual([line(ground, 600), line(whole, 400)]);
     expect(cartProductQuantityLimit(whole, [line(ground, 1000)], products)).toBe(0);
     const removed = setCartItemQuantity(items, ground, 0, products);
     expect(cartProductQuantityLimit(whole, removed, products)).toBe(1000);
@@ -134,7 +139,7 @@ describe('shared Ground and Whole Bean inventory', () => {
 
   it('caps replace and merge reorders, preserving quantities already in the cart', () => {
     expect(applyReorderItems([], [line(ground, 600), line(whole, 500)], 'replace', products)).toEqual([line(ground, 600), line(whole, 400)]);
-    expect(applyReorderItems([line(ground, 100), line(whole, 600)], [line(ground, 500)], 'merge', products)).toEqual([line(whole, 600), line(ground, 400)]);
+    expect(applyReorderItems([line(ground, 100), line(whole, 600)], [line(ground, 500)], 'merge', products)).toEqual([line(ground, 400), line(whole, 600)]);
     expect(applyReorderItems([line(ground, 1000)], [line(whole, 1)], 'merge', products)).toEqual([line(ground, 1000)]);
   });
 

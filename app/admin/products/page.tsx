@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { AdminNavigationForm, AdminNavigationSubmit } from '@/components/admin-navigation';
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import PendingSubmitButton from '@/components/pending-submit-button';
@@ -292,7 +293,7 @@ export default async function ProductsPage(
       </div>
 
       <section className="card space-y-4">
-        <form key={`${categoryFilter}:${search}:${roastFilter}`} className="flex flex-col gap-3 lg:flex-row lg:items-end">
+        <AdminNavigationForm label="products" key={`${categoryFilter}:${search}:${roastFilter}`} className="flex flex-col gap-3 lg:flex-row lg:items-end">
           {categoryFilter !== 'all' ? <input type="hidden" name="category" value={categoryFilter} /> : null}
           <label className="min-w-0 flex-1 space-y-1.5 text-sm font-medium text-slate-700">
             <span>Find a product</span>
@@ -306,16 +307,17 @@ export default async function ProductsPage(
             </select>
           </label> : null}
           <div className="flex flex-col gap-3 sm:flex-row">
-            <button className="btn-secondary w-full sm:w-auto" type="submit">Search</button>
+            <AdminNavigationSubmit className="btn-secondary w-full sm:w-auto" label="Search" />
             {search || roastFilter !== 'all' ? <Link className="btn-secondary w-full sm:w-auto" href={buildProductsHref(categoryFilter, '')}>Clear filters</Link> : null}
           </div>
-        </form>
+        </AdminNavigationForm>
         <div className="flex flex-wrap gap-2">
           {categoryFilters.map((category) => {
             const isActive = categoryFilter === category.value;
             return (
               <Link
                 key={category.value}
+                prefetch={false}
                 href={buildProductsHref(category.value, search, roastFilter)}
                 aria-current={isActive ? 'page' : undefined}
                 className={`rounded-full border px-3 py-2 text-sm font-semibold transition-all duration-200 ${
@@ -351,7 +353,7 @@ export default async function ProductsPage(
                 <div className="divide-y divide-slate-100">
                   {roast.products.map((product) => {
                     const pack = getProductPackInfo(product);
-                    return <Link className="block px-4 py-3 transition-colors hover:bg-teal-50/50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-teal-600 sm:px-5" key={product.id} href={`/admin/products/${product.id}`}>
+                    return <Link className="block px-4 py-3 transition-colors hover:bg-teal-50/50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-teal-600 sm:px-5" key={product.id} prefetch={false} href={`/admin/products/${product.id}`}>
                       <div className="flex flex-col gap-2 xl:flex-row xl:items-center xl:justify-between xl:gap-5">
                         <div className="min-w-0 flex-1">
                           <p className="break-words text-sm font-semibold leading-6 text-slate-950">{productDisplayName(product)}</p>

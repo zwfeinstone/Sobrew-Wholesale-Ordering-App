@@ -1,8 +1,28 @@
-import { PortalRestockWorkspace } from '@/components/portal-restock-workspace';
+import Link from 'next/link';
+import { Suspense } from 'react';
+import { PortalRestockWorkspace, RestockRecentOrder, RestockRecurringSummary } from '@/components/portal-restock-workspace';
 import { requireUser } from '@/lib/auth';
 import { cartStorageKeyForUser } from '@/lib/cart';
+import { buildRecentOrderSummary } from '@/lib/portal-restock-data';
 import { loadPortalRestockData } from '@/lib/portal-restock-loader';
 import { createClient } from '@/lib/supabase/server';
+
+type RestockData = Awaited<ReturnType<typeof loadPortalRestockData>>;
+
+async function RecentOrder({ recentOrder, products, cartStorageKey }: Pick<RestockData, 'recentOrder' | 'products'> & { cartStorageKey: string }) {
+  const order = await recentOrder;
+  if (order === undefined) {
+    return <Link className="restock-recent" href="/portal/orders">View order history</Link>;
+  }
+  return <RestockRecentOrder recentOrder={buildRecentOrderSummary(order, products)} products={products} cartStorageKey={cartStorageKey} />;
+}
+
+async function RecurringSummary({ recurringSummary }: Pick<RestockData, 'recurringSummary'>) {
+  const summary = await recurringSummary;
+  return summary
+    ? <RestockRecurringSummary recurringSummary={summary} />
+    : <Link className="restock-recurring" href="/portal/recurring-orders">Manage recurring orders</Link>;
+}
 
 export default async function PortalPage() {
   const { user, profile } = await requireUser();
@@ -18,8 +38,16 @@ export default async function PortalPage() {
       cartStorageKey={cartStorageKey}
       centerName={centerName}
       products={products}
-      recentOrder={recentOrder}
-      recurringSummary={recurringSummary}
+      recentOrderSlot={
+        <Suspense fallback={<div className="restock-recent" role="status">Loading last order…</div>}>
+          <RecentOrder recentOrder={recentOrder} products={products} cartStorageKey={cartStorageKey} />
+        </Suspense>
+      }
+      recurringSummarySlot={
+        <Suspense fallback={<div className="restock-recurring" role="status">Checking schedule…</div>}>
+          <RecurringSummary recurringSummary={recurringSummary} />
+        </Suspense>
+      }
     />
   );
 }

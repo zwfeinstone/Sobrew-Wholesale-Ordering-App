@@ -577,7 +577,7 @@ export default async function RecurringOrdersPage(props: { searchParams?: Promis
       <div className="recurring-page space-y-6">
         <section className="panel recurring-hero">
           <span className="eyebrow">Recurring Orders</span>
-          <h1 className="page-title recurring-title mt-4">Manage your recurring shipments</h1>
+          <h1 className="page-title recurring-title mt-4">Recurring orders</h1>
           <p className="page-subtitle recurring-subtitle mt-3">Update quantities and frequency, remove products from multi-item shipments, pause shipments, or cancel schedules whenever your center&apos;s needs change.</p>
         </section>
 
@@ -603,7 +603,7 @@ export default async function RecurringOrdersPage(props: { searchParams?: Promis
         {!recurringOrders.length ? (
           <div className="empty-state">
             <p className="text-lg font-semibold text-slate-950">No recurring shipments yet.</p>
-            <p className="mt-2 text-sm text-slate-500">Create one during checkout by selecting &quot;Make this order recurring&quot; before placing the order.</p>
+            <p className="mt-2 text-sm text-slate-500">Choose how often to repeat your order when you review your cart.</p>
             <Link href="/portal" className="btn-secondary mt-4 inline-flex">Browse catalog</Link>
           </div>
         ) : null}
@@ -714,7 +714,7 @@ export default async function RecurringOrdersPage(props: { searchParams?: Promis
                     <ConfirmSubmitButton
                       className="btn-secondary recurring-action-button w-full"
                       confirmMessage={resumeMessage}
-                      label="Resume shipment"
+                      label="Resume & order today"
                       pendingLabel="Resuming..."
                     />
                   ) : (

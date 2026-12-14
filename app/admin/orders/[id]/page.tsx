@@ -2,6 +2,8 @@ import type { Database } from '@/lib/supabase/schema';
 type OrderUpdate = Database['public']['Tables']['orders']['Update'];
 import { notFound, redirect } from 'next/navigation';
 import Link from 'next/link';
+import { ProductThumbnail } from '@/components/product-thumbnail';
+import { ChevronDown, List, MapPin, Truck } from 'lucide-react';
 import { OrderStatusBadge } from '@/components/order-status';
 import { OrderNotes } from '@/components/order-notes';
 import { CustomerStockSummary } from '@/components/customer-stock-summary';
@@ -480,17 +482,24 @@ export default async function AdminOrderDetail(
     itemsResult,
     shippingBoxUsagesResult,
     boxItemsResult,
+    { data: heldSales, error: heldSalesError },
+    { count: recurringCount },
+    { data: locations },
+    activityResult,
   ] = await Promise.all([
-    supabase.from('order_items').select('id,qty,unit_price_cents,line_total_cents,product_id,product_name_snapshot,shipping_boxes_used,cogs_product_cents,cogs_shipping_cents,cogs_processing_fee_cents,cogs_donation_cents,cogs_total_cents,cogs_source,cogs_estimated,cogs_snapshot_at,products(name,shipping_box_count_required)').eq('order_id', order.id),
+    supabase.from('order_items').select('id,qty,unit_price_cents,line_total_cents,product_id,product_name_snapshot,shipping_boxes_used,cogs_product_cents,cogs_shipping_cents,cogs_processing_fee_cents,cogs_donation_cents,cogs_total_cents,cogs_source,cogs_estimated,cogs_snapshot_at,products(name,shipping_box_count_required,image_url)').eq('order_id', order.id),
     supabase.from('order_item_shipping_boxes').select('order_item_id,inventory_item_id,quantity,total_cost_cents,cogs_estimated,inventory_items(name,sku)').eq('order_id', order.id),
     supabase.from('inventory_items').select('id,name,sku').eq('item_type', 'material_supply').eq('active', true).or('sku.ilike.BOX-%,sku.ilike.MAT-BOX-%,name.ilike.%box%').order('name', { ascending: true }),
+    supabase.from('held_stock_sales').select('*').eq('order_id', order.id),
+    supabase.from('recurring_orders').select('id', { count: 'exact', head: true }).eq('source_order_id', order.id),
+    order.center_id ? supabase.from('center_locations').select('*').eq('center_id', order.center_id).eq('is_active', true).order('name') : Promise.resolve({ data: [] }),
+    supabase.from('order_activity').select('*').eq('order_id', order.id).order('created_at', { ascending: false }).limit(50),
   ]);
   const items = itemsResult.data ?? [];
   const productIds = [...new Set(items.map(item => item.product_id).filter((id): id is string => Boolean(id)))];
-  const [{ data: heldSales, error: heldSalesError }, { data: stockAllocations, error: stockError }] = await Promise.all([
-    supabase.from('held_stock_sales').select('*').eq('order_id', order.id),
-    supabase.from('customer_stock_product_allocations').select('*').in('product_id', productIds),
-  ]);
+  const { data: stockAllocations, error: stockError } = productIds.length
+    ? await supabase.from('customer_stock_product_allocations').select('*').in('product_id', productIds)
+    : { data: [], error: null };
   if (heldSalesError || stockError) throw new Error('Unable to load held inventory details.');
   const heldSale = heldSales?.[0];
   const heldRelease = isZeroPriceHeldStockRelease({ ...order, order_items: items }, stockAllocations ?? []);
@@ -513,10 +522,6 @@ export default async function AdminOrderDetail(
       .reduce((sum, item) => sum + normalizeInventoryNumber(item.cogs_total_cents), 0)]));
   const shippingBoxUsages = shippingBoxUsagesResult.error ? [] : (shippingBoxUsagesResult.data ?? []);
   const boxItems = boxItemsResult.error ? [] : (boxItemsResult.data ?? []);
-  const { count: recurringCount } = await supabase
-    .from('recurring_orders')
-    .select('id', { count: 'exact', head: true })
-    .eq('source_order_id', order.id);
   const orderNotes = typeof order.notes === 'string' ? order.notes.trim() : '';
   const requiredBoxItems = (items ?? []).filter((item: any) => relatedOne(item.products)?.shipping_box_count_required);
   const productBoxRequiredLines: ProductBoxRequiredLine[] = requiredBoxItems.map((item: any) => {
@@ -580,10 +585,7 @@ export default async function AdminOrderDetail(
   const shippingBoxSummary = [...shippingBoxSummaryByItem.values()].sort((a, b) => a.label.localeCompare(b.label));
   const savedBoxUsages = [...shippingBoxSummaryByItem].map(([inventoryItemId, usage]) => ({ inventoryItemId, quantity: usage.quantity }));
 
-  const [{ data: locations }, activityResult] = await Promise.all([
-    order.center_id ? supabase.from('center_locations').select('*').eq('center_id', order.center_id).eq('is_active', true).order('name') : Promise.resolve({ data: [] }),
-    supabase.from('order_activity').select('*').eq('order_id', order.id).order('created_at', { ascending: false }).limit(50),
-  ]);
+  const quantity = items.reduce((sum, item) => sum + item.qty, 0);
   const canEdit = current.isOwner || current.access.orders.canEdit;
   const editableDelivery = canEdit && order.status !== 'Shipped' && !order.archived_at;
   const additionalToasts: Record<string, [string, 'success' | 'error']> = {
@@ -627,11 +629,23 @@ export default async function AdminOrderDetail(
       {toast === 'sample_order_created' ? <StatusToast message="Sample order created for production." tone="success" /> : null}
 
     {additionalToasts[toast] ? <StatusToast message={additionalToasts[toast][0]} tone={additionalToasts[toast][1]} /> : null}
-    <header className="workspace-heading">
-      <div><Link className="text-sm text-slate-500" href="/admin/orders">Orders / {order.id.slice(0,8)}</Link><h1 className="page-title mt-2">{orderCustomerLabel(order)}</h1><p className="mt-2 text-sm text-slate-500">{formatOrderTimestamp(order.created_at)} {order.order_kind === 'prospecting_sample' ? ' · Sample order' : ''}</p></div>
-      <div className="workspace-heading-actions"><OrderStatusBadge status={order.status} /><PrintOrderButton /></div>
+    <header className="sb-detail-heading">
+      <div className="sb-detail-title">
+        <h1 className="page-title">{orderCustomerLabel(order)}</h1>
+        {editableDelivery ? <form action={updateStatus} className="sb-status-edit" data-status={order.status}><input type="hidden" name="id" value={order.id} /><label className="sr-only" htmlFor="order-status">Order status</label><select id="order-status" className="input" name="status" defaultValue={order.status || 'New'}><option>New</option><option>Processing</option></select><PendingSubmitButton className="btn-secondary" label="Update" pendingLabel="Saving..." /></form> : <OrderStatusBadge status={order.status} />}
+      </div>
+      <div className="workspace-heading-actions">
+        <PrintOrderButton />
+        {canEdit && !heldSale ? <details className="workspace-menu">
+          <summary className="btn-secondary">More <ChevronDown /></summary>
+          <div className="workspace-menu-items">
+          {canArchiveOrders && !heldSale && !order.archived_at && ['Processing','Shipped'].includes(order.status || '') ? <form action={archiveOrder}><input type="hidden" name="id" value={order.id} /><PendingSubmitButton className="workspace-menu-action" label="Archive order" pendingLabel="Archiving..." /></form> : null}
+          {canEdit && !heldSale ? <OrderTrashDialog orderId={order.id} customerName={orderCustomerLabel(order)} hasRecurring={(recurringCount ?? 0) > 0} className="workspace-menu-action" /> : null}
+          </div>
+        </details> : null}
+      </div>
+      <p>Order #{order.id.slice(0, 8).toUpperCase()} · {formatOrderTimestamp(order.created_at)} · {order.order_kind === 'prospecting_sample' ? 'Sample order' : order.order_source === 'shopify' ? 'Shopify' : 'Wholesale'}</p>
     </header>
-    <OrderNotes notes={orderNotes} />
     {stockBalances.length ? <section className="order-detail-section" aria-label="Customer held inventory">
       <CustomerStockRefresh enabled />
       <h2 className="text-lg font-semibold">Customer held inventory</h2>
@@ -666,14 +680,23 @@ export default async function AdminOrderDetail(
     {order.archived_at ? <p className="workspace-notice">Archived {formatOrderTimestamp(order.archived_at)}</p> : null}
     <div className="order-detail-columns">
       <div className="min-w-0 space-y-6">
-        <section className="order-detail-section">
-          <div className="flex items-center justify-between mb-4"><h2 className="text-lg font-semibold">Products</h2><span className="text-sm text-slate-500">{items.length} items</span></div>
-          <div className="overflow-x-auto"><table className="order-items-table w-full text-sm"><thead><tr><th>Product</th><th>Qty</th><th>Unit price</th><th>Total</th></tr></thead><tbody>
-            {items.map((item: any) => <tr key={item.id}><td>{item.product_name_snapshot || relatedOne(item.products)?.name || 'Unknown product'}{item.cogs_snapshot_at ? <p className="mt-1 text-xs text-slate-500">COGS {usd(Math.round(normalizeInventoryNumber(item.cogs_total_cents)))} ({item.cogs_estimated ? 'estimated' : 'actual'})</p> : null}</td><td>{item.qty}</td><td>{usd(item.unit_price_cents)}</td><td>{usd(item.line_total_cents)}</td></tr>)}
-          </tbody><tfoot><tr><th colSpan={3}>Order subtotal</th><td>{usd(order.subtotal_cents)}</td></tr></tfoot></table></div>
+        <section className="order-detail-section sb-detail-products">
+          <header><h2>Products</h2><span>{quantity} {quantity === 1 ? 'item' : 'items'}</span></header>
+          {items.map(item => {
+            const product = relatedOne(item.products);
+            return <div key={item.id}>
+              <ProductThumbnail width={74} height={82} sizes="74px" src={product?.image_url} name={item.product_name_snapshot || product?.name || ''} />
+              <div><strong>{item.product_name_snapshot || product?.name || 'Unknown product'}</strong>
+                {item.cogs_snapshot_at ? <p className="mt-1 text-xs text-slate-500">COGS {usd(Math.round(normalizeInventoryNumber(item.cogs_total_cents)))} ({item.cogs_estimated ? 'estimated' : 'actual'})</p> : null}
+              </div>
+              <span>{item.qty} × {usd(item.unit_price_cents)}</span>
+              <strong>{usd(item.line_total_cents)}</strong>
+            </div>;
+          })}
+          <footer><strong>Subtotal</strong><strong>{usd(order.subtotal_cents)}</strong></footer>
         </section>
         <section id="delivery-address" className="order-detail-section">
-          <h2 className="text-lg font-semibold">Delivery address (optional)</h2>
+          <h2 className="text-lg font-semibold"><MapPin /> Delivery address (optional)</h2>
           <p className="mt-3 font-medium">{order.shipping_company || order.shipping_name || 'Recipient missing'}</p>
           {order.shipping_company && order.shipping_name ? <p className="text-sm">{order.shipping_name}</p> : null}
           <p className="mt-1 text-sm text-slate-600">{orderAddressLabel(order) || 'No delivery address on this order'}</p>
@@ -684,31 +707,34 @@ export default async function AdminOrderDetail(
               <div><PendingSubmitButton className="btn-secondary" label="Save address" pendingLabel="Saving..." /></div>
             </form>
           </details> : null}
+          <OrderNotes notes={orderNotes} />
+          {canEdit ? <details className="mt-3">
+            <summary className="cursor-pointer text-sm font-semibold">{orderNotes ? 'Edit delivery notes' : 'Add delivery notes'}</summary>
+            <form action={saveNotes} className="space-y-3 mt-3">
+              <input type="hidden" name="id" value={order.id} />
+              <label className="sr-only" htmlFor="delivery-notes">Delivery notes</label>
+              <textarea className="input" id="delivery-notes" name="notes" rows={3} maxLength={10000} defaultValue={order.notes || ''} />
+              <PendingSubmitButton className="btn-secondary" label="Save notes" pendingLabel="Saving..." />
+            </form>
+          </details> : !orderNotes ? <p className="mt-2 text-sm text-slate-500">No delivery notes</p> : null}
         </section>
-        <section className="order-detail-section">
-          <h2 className="text-lg font-semibold">Delivery notes</h2>
-          {canEdit ? <form action={saveNotes} className="space-y-3 mt-3"><input type="hidden" name="id" value={order.id} /><label className="sr-only" htmlFor="delivery-notes">Delivery notes</label><textarea className="input" id="delivery-notes" name="notes" rows={3} maxLength={10000} defaultValue={order.notes || ''} /><PendingSubmitButton className="btn-secondary" label="Save notes" pendingLabel="Saving..." /></form> : !orderNotes ? <p className="mt-2 text-sm text-slate-500">No delivery notes</p> : null}
-        </section>
-        <section className="order-detail-section print-hidden"><h2 className="text-lg font-semibold mb-4">Activity</h2>
+        <details className="order-detail-section print-hidden sb-activity" id="activity">
+          <summary><List /> Activity <ChevronDown /></summary>
           {activityResult.error ? <p className="workspace-notice warning">Activity is unavailable.</p> : !activityResult.data?.length ? <p className="text-sm text-slate-500">Order placed {formatOrderTimestamp(order.created_at)}. Earlier changes were not recorded.</p> : activityResult.data.map(event => <details key={event.id} className="order-activity-row"><summary className="cursor-pointer"><strong>{orderActivityLabel(event.action)}</strong><span>{event.actor_name || 'System'} · {formatOrderTimestamp(event.created_at)}</span></summary>{event.action === 'notes_updated' ? <div className="mt-3 text-sm"><p className="text-slate-500">Previous notes</p><p className="whitespace-pre-wrap">{String((event.before_value as Record<string, unknown>)?.notes || 'None')}</p></div> : null}</details>)}
-        </section>
+        </details>
       </div>
       <aside className="order-fulfillment-panel">
-        <h2 className="text-lg font-semibold mb-4">Fulfillment</h2>
+        <h2><Truck /> Fulfillment</h2>
         <p className="text-sm text-slate-500 mb-4 break-all">{order.shopify_email || order.profiles?.email || 'No customer login'}</p>
         {editableDelivery ? <>
-          <form action={updateStatus} className="flex gap-2 mb-5"><input type="hidden" name="id" value={order.id} /><label className="sr-only" htmlFor="order-status">Order status</label><select id="order-status" className="input" name="status" defaultValue={order.status || 'New'}><option>New</option><option>Processing</option></select><PendingSubmitButton className="btn-secondary" label="Update" pendingLabel="Saving..." /></form>
-          <div className="fulfillment-fees mb-5"><p>Processing fee <strong>{usd(processingFeePreviewCents)}</strong></p><p>Donation ({order.order_source === 'shopify' ? '$1 per bag' : '1% of revenue'}) <strong>{usd(donationCogsPreviewCents)}</strong></p>{order.order_source === 'shopify' ? <p className="text-xs text-slate-500">Estimated at 2.99% + $0.30{order.shopify_total_paid_cents == null ? ' of merchandise' : ' of the original customer payment, including shipping and tax, before refunds'}. Reconcile to actual Shopify fees.</p> : null}</div>
           {shippingBoxSummary.length ? <div className="mb-4 text-sm" aria-label="Saved product boxes"><p className="font-semibold">Saved product boxes</p>{shippingBoxSummary.map(usage => <p key={usage.label}>{usage.quantity} x {usage.label}</p>)}</div> : null}
           <OrderFulfillmentForm action={shipOrder} orderId={order.id} prepaidShopify={order.order_source === 'shopify'} hasRequiredBoxLines={productBoxRequiredLines.length > 0}>
-            {productBoxRequiredLines.length ? <div><h3 className="text-sm font-semibold mb-3">Product boxes</h3><ProductBoxUsageFields key={JSON.stringify(savedBoxUsages)} initialUsages={savedBoxUsages} boxItems={productBoxOptions} recipeBoxCoveredLabels={recipeBoxCoveredLabels} requiredLines={productBoxRequiredLines} /></div> : null}
+            {productBoxRequiredLines.length ? <ProductBoxUsageFields key={JSON.stringify(savedBoxUsages)} initialUsages={savedBoxUsages} boxItems={productBoxOptions} recipeBoxCoveredLabels={recipeBoxCoveredLabels} requiredLines={productBoxRequiredLines} /> : null}
+            <details className="sb-fees"><summary>Fees and donation <ChevronDown /></summary><div className="fulfillment-fees"><p>Processing fee <strong>{usd(processingFeePreviewCents)}</strong></p><p>Donation ({order.order_source === 'shopify' ? '$1 per bag' : '1% of revenue'}) <strong>{usd(donationCogsPreviewCents)}</strong></p>{order.order_source === 'shopify' ? <p className="text-xs text-slate-500">Estimated at 2.99% + $0.30{order.shopify_total_paid_cents == null ? ' of merchandise' : ' of the original customer payment, including shipping and tax, before refunds'}. Reconcile to actual Shopify fees.</p> : null}</div></details>
           </OrderFulfillmentForm>
         </> : <div className="space-y-3 text-sm"><p>{fulfillmentLabel(fulfillmentMethod)}</p>{order.shipped_at ? <p>Shipped {formatOrderTimestamp(order.shipped_at)}</p> : null}<p>Shipping COGS: {heldSale && order.shipping_cost_cents == null ? 'Pending future deliveries' : usd(Math.round(normalizeInventoryNumber(order.shipping_cost_cents)))}</p><p>Processing COGS: {usd(Math.round(normalizeInventoryNumber(order.processing_fee_cents)))}</p><p>Donation COGS: {usd(Math.round(normalizeInventoryNumber(order.donation_cogs_cents)))}</p>{shippingBoxSummary.map(usage => <p key={usage.label}>{usage.quantity} x {usage.label}</p>)}</div>}
         {order.shipping_tracking_numbers?.length ? <div className="mt-4 text-sm"><p className="font-semibold">Tracking numbers</p>{order.shipping_tracking_numbers.map((tracking) => <p key={tracking} className="break-all">{tracking}</p>)}</div> : null}
-        <div className="mt-6 pt-4 border-t space-y-3 print-hidden">
-          {canArchiveOrders && !heldSale && !order.archived_at && ['Processing','Shipped'].includes(order.status || '') ? <form action={archiveOrder}><input type="hidden" name="id" value={order.id} /><PendingSubmitButton className="btn-secondary w-full" label="Archive order" pendingLabel="Archiving..." /></form> : null}
-          {canEdit && !heldSale ? <OrderTrashDialog orderId={order.id} customerName={orderCustomerLabel(order)} hasRecurring={(recurringCount ?? 0) > 0} className="btn-secondary w-full" /> : null}
-        </div>
+
       </aside>
     </div>
   </div>;

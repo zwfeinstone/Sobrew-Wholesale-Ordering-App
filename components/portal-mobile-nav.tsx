@@ -1,81 +1,96 @@
 'use client';
 
+import { ChevronDown, Menu, X } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useEffect, useRef, useState } from 'react';
-import { useCart } from '@/components/cart-client';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { PortalCartLink } from '@/components/portal-cart-link';
 
-const MOBILE_NAV_LINKS = [
-  { href: '/portal', label: 'Restock', exact: true },
-  { href: '/portal/cart', label: 'Cart', exact: false },
-  { href: '/portal/orders', label: 'Orders', exact: false },
-] as const;
+const destinations = [
+  { href: '/portal', label: 'Restock' },
+  { href: '/portal/orders', label: 'Orders' },
+  { href: '/portal/recurring-orders', label: 'Recurring' },
+];
 
-function isActive(pathname: string, href: string, exact?: boolean) {
-  if (exact) return pathname === href;
-  return pathname === href || pathname.startsWith(`${href}/`);
-}
+type PortalMenuProps = {
+  accountName: string;
+  isAdmin: boolean;
+  storageKey: string;
+  children: ReactNode;
+};
 
-export function PortalMobileNav({ storageKey }: { storageKey: string }) {
+export function PortalMobileNav({ accountName, isAdmin, storageKey, children }: PortalMenuProps) {
   const pathname = usePathname();
-  const { itemCount } = useCart(storageKey);
-  const [moreOpen, setMoreOpen] = useState(false);
-  const moreButtonRef = useRef<HTMLButtonElement>(null);
-  const moreIsActive = pathname.startsWith('/portal/recurring-orders') || pathname.startsWith('/portal/settings');
+  const [open, setOpen] = useState(false);
+  const menu = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const initials = accountName.split(/\s+/).slice(0, 2).map((part) => part[0]).join('').toUpperCase();
+
+  useEffect(() => { setOpen(false); }, [pathname]);
 
   useEffect(() => {
-    setMoreOpen(false);
-  }, [pathname]);
-
-  useEffect(() => {
-    if (!moreOpen) return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      setMoreOpen(false);
-      moreButtonRef.current?.focus();
+    if (!open) return;
+    const closeOnOutside = (event: Event) => {
+      if (event.target instanceof Node && !menu.current?.contains(event.target)) setOpen(false);
     };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [moreOpen]);
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setOpen(false);
+        trigger.current?.focus();
+      }
+    };
+    document.addEventListener('keydown', closeOnEscape);
+    document.addEventListener('pointerdown', closeOnOutside);
+    document.addEventListener('focusin', closeOnOutside);
+    return () => {
+      document.removeEventListener('keydown', closeOnEscape);
+      document.removeEventListener('pointerdown', closeOnOutside);
+      document.removeEventListener('focusin', closeOnOutside);
+    };
+  }, [open]);
 
-  if (pathname.startsWith('/portal/checkout')) return null;
+  const links = destinations.map(({ href, label }) => {
+    const active = pathname === href || (href !== '/portal' && pathname.startsWith(`${href}/`));
+    return <Link key={href} href={href} aria-current={active ? 'page' : undefined}>{label}</Link>;
+  });
 
   return (
     <>
-      {moreOpen ? (
-        <nav id="portal-mobile-more" className="portal-mobile-more-panel md:hidden" aria-label="More portal destinations">
-          <Link href="/portal/recurring-orders">Recurring orders</Link>
-          <Link href="/portal/settings">Account settings</Link>
-        </nav>
-      ) : null}
-      <nav className="portal-mobile-nav md:hidden" aria-label="Portal mobile navigation">
-        {MOBILE_NAV_LINKS.map((link) => {
-          const active = isActive(pathname, link.href, link.exact);
-          return (
-            <Link
-              key={link.href}
-              aria-current={active ? 'page' : undefined}
-              className={`portal-mobile-nav-item ${active ? 'is-active' : ''}`}
-              href={link.href}
+      <nav aria-label="Wholesale" className="portal-desktop-links">{links}</nav>
+      <div className="portal-account">
+        <PortalCartLink storageKey={storageKey} />
+        <div className="portal-menu" ref={menu}>
+          <button
+            type="button"
+            aria-label={`Menu for ${accountName}`}
+            aria-expanded={open}
+            aria-controls={open ? 'portal-menu-links' : undefined}
+            ref={trigger}
+            onClick={() => setOpen((value) => !value)}
+          >
+            <span className="portal-avatar">{initials}</span>
+            <span className="portal-account-name">{accountName}</span>
+            <ChevronDown size={18} className="portal-chevron" aria-hidden="true" />
+            {open ? <X size={26} className="portal-menu-icon" aria-hidden="true" /> : <Menu size={26} className="portal-menu-icon" aria-hidden="true" />}
+          </button>
+          {open ? (
+            <nav
+              id="portal-menu-links"
+              aria-label="Portal menu"
+              onClick={(event) => { if (event.target instanceof Element && event.target.closest('a')) setOpen(false); }}
             >
-              <span>{link.label}</span>
-              {link.href === '/portal/cart' ? (
-                <span className="portal-mobile-nav-count">{itemCount}</span>
-              ) : null}
-            </Link>
-          );
-        })}
-        <button
-          ref={moreButtonRef}
-          aria-controls="portal-mobile-more"
-          aria-expanded={moreOpen}
-          className={`portal-mobile-nav-item ${moreIsActive || moreOpen ? 'is-active' : ''}`}
-          type="button"
-          onClick={() => setMoreOpen((open) => !open)}
-        >
-          More
-        </button>
-      </nav>
+              <div className="portal-compact-links">
+                <strong>{accountName}</strong>
+                {links}
+                <PortalCartLink storageKey={storageKey} />
+              </div>
+              <Link href="/portal/settings" aria-current={pathname === '/portal/settings' ? 'page' : undefined}>Account settings</Link>
+              {isAdmin ? <Link href="/admin">Admin</Link> : null}
+              {children}
+            </nav>
+          ) : null}
+        </div>
+      </div>
     </>
   );
 }

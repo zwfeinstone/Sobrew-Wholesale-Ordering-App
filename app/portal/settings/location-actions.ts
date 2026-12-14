@@ -31,6 +31,7 @@ async function saveLocation(formData: FormData, updating: boolean): Promise<Port
     return { status: 'error', message: 'We couldn’t save this location right now. Please try again.' };
   }
   revalidatePath('/portal/settings');
+  revalidatePath('/portal/cart');
   revalidatePath('/portal/checkout');
   return { status: 'success', message: updating ? 'Delivery address updated.' : 'Delivery location added. It is ready to use at checkout.' };
 }

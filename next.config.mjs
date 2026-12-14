@@ -1,5 +1,21 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  // Recovery links can contain single-use credentials, including legacy links.
+  logging: {
+    incomingRequests: { ignore: [/^\/(?:auth\/recovery|reset-password)\/?\?/i] },
+  },
+  async rewrites() {
+    // Consume the URL in the callback before React can serialize searchParams.
+    return {
+      beforeFiles: ['token_hash', 'code'].map((key) => ({
+        source: '/reset-password',
+        has: [{ type: 'query', key, value: '[\\s\\S]*' }],
+        destination: '/auth/recovery',
+      })),
+      afterFiles: [],
+      fallback: [],
+    };
+  },
   async headers() {
     return ['/forgot-password', '/reset-password', '/auth/recovery'].map((source) => ({
       source,

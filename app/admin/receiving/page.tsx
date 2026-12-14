@@ -361,13 +361,18 @@ export default async function ReceivingPage(
       {toast === 'receipt_reverse_error' ? <StatusToast message="Unable to reverse that receipt." tone="error" /> : null}
 
       <section className="panel">
-        <span className="eyebrow">Receiving</span>
-        <h1 className="page-title mt-4">Receive inventory and record supply expenses</h1>
-        <p className="page-subtitle mt-3">Create raw coffee or materials/supplies, add purchased stock or finished goods, and record tape or label spend without tracking those as inventory.</p>
+        <h1 className="page-title">Receiving</h1>
+        <nav className="staff-section-links" aria-label="Receiving tasks">
+          <a href="#receive-stock">Receive stock</a>
+          <a href="#create-item">Create item</a>
+          {!itemsError && <a href="#adjust-counts">Adjust counts</a>}
+          <a href="#expense">Record expense</a>
+          <a href="#receipt-history">History</a>
+        </nav>
       </section>
 
       <section className="grid gap-6 xl:grid-cols-2">
-        <form action={createInventoryItem} className="card space-y-4">
+        <form id="create-item" action={createInventoryItem} className="card space-y-4">
           <div>
             <span className="eyebrow">Create Item</span>
             <h2 className="mt-3 text-2xl font-semibold tracking-tight text-slate-950">Raw coffee or materials</h2>
@@ -387,7 +392,7 @@ export default async function ReceivingPage(
         </form>
 
         {itemsError ? (
-          <div className="card space-y-3" role="alert">
+          <div id="receive-stock" className="card space-y-3" role="alert">
             <h2 className="text-xl font-semibold text-slate-950">Unable to load inventory items</h2>
             <p className="text-sm text-slate-600">Reload the page to try again.</p>
             <a className="btn-secondary inline-flex" href="/admin/receiving">Reload inventory</a>
@@ -398,7 +403,7 @@ export default async function ReceivingPage(
       </section>
 
       <section className="grid gap-6 xl:grid-cols-2">
-        {!itemsError ? <form action={adjustInventory} className="card space-y-4">
+        {!itemsError ? <form id="adjust-counts" action={adjustInventory} className="card space-y-4">
           <div>
             <span className="eyebrow">Adjust</span>
             <h2 className="mt-3 text-2xl font-semibold tracking-tight text-slate-950">Starting counts and corrections</h2>
@@ -425,7 +430,7 @@ export default async function ReceivingPage(
           <PendingSubmitButton className="btn-primary w-full sm:w-auto" label="Save adjustment" pendingLabel="Saving..." />
         </form> : null}
 
-        <form action={recordExpense} className="card space-y-4">
+        <form id="expense" action={recordExpense} className="card space-y-4">
           <div>
             <span className="eyebrow">Expenses</span>
             <h2 className="mt-3 text-2xl font-semibold tracking-tight text-slate-950">Non-inventory expenses</h2>
@@ -445,7 +450,7 @@ export default async function ReceivingPage(
       </section>
 
       <section className="grid gap-6 xl:grid-cols-2">
-        <div className="card space-y-4">
+        <div id="receipt-history" className="card space-y-4">
           <div>
             <span className="eyebrow">Recent Receipts</span>
             <h2 className="mt-3 text-2xl font-semibold tracking-tight text-slate-950">Inventory received</h2>

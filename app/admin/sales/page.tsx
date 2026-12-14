@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { AdminNavigationForm, AdminNavigationSubmit } from '@/components/admin-navigation';
 import { getSalesScopedCenterIdsForAdmin, scopeCenterRelatedQueryForAdmin, scopeCentersForAdmin } from '@/lib/admin-center-scope';
 import { requireAdminSectionView } from '@/lib/admin-permissions';
 import { createClient } from '@/lib/supabase/server';
@@ -537,13 +538,12 @@ export default async function AdminSalesPage(
       <section className="panel">
         <div className="grid gap-6 lg:grid-cols-[1.15fr_0.85fr] lg:items-end">
           <div>
-            <span className="eyebrow">Sales Dashboard</span>
-            <h1 className="page-title mt-4">Know who is buying, who went quiet, and where revenue is trending.</h1>
+            <h1 className="page-title">Sales</h1>
             <p className="page-subtitle mt-3">
-              Track center activity, weekly order volume, and average monthly revenue without digging through order history.
+              Compare customer activity, weekly orders and average monthly revenue.
             </p>
           </div>
-          <form className="rounded-2xl border border-slate-200/70 bg-white/60 p-4">
+          <AdminNavigationForm key={`${lookbackMonths}:${selectedSalesRepId}`} label="sales reports" className="rounded-2xl border border-slate-200/70 bg-white/60 p-4">
             <input type="hidden" name="tab" value={activeTab} />
             <input type="hidden" name="week" value={formatDateInput(selectedWeekStart)} />
             <input type="hidden" name="daily_metric" value={activeDailyMetric} />
@@ -569,12 +569,12 @@ export default async function AdminSalesPage(
               ) : null}
             </div>
             <div className="mt-3">
-              <button className="btn-primary shrink-0" type="submit">Update</button>
+              <AdminNavigationSubmit className="btn-primary shrink-0" label="Update" />
             </div>
             <p className="mt-3 text-sm leading-6 text-slate-500">
               Center revenue averages use {formatShortDate(rangeStart)} through today.
             </p>
-          </form>
+          </AdminNavigationForm>
         </div>
       </section>
 
@@ -666,15 +666,15 @@ export default async function AdminSalesPage(
                   );
                 })}
               </div>
-              <form className="flex flex-col gap-2 sm:flex-row sm:items-end">
+              <AdminNavigationForm key={formatDateInput(selectedWeekStart)} label="weekly orders" className="flex flex-col gap-2 sm:flex-row sm:items-end">
                 <input type="hidden" name="tab" value="overview" />
                 <input type="hidden" name="months" value={lookbackMonths} />
                 <input type="hidden" name="daily_metric" value={activeDailyMetric} />
                 <input type="hidden" name="sales_rep" value={selectedSalesRepId} />
                 <label className="text-sm font-medium text-slate-700" htmlFor="orders-week">Week of</label>
                 <input id="orders-week" className="input sm:w-44" name="week" type="date" defaultValue={formatDateInput(selectedWeekStart)} />
-                <button className="btn-secondary w-full sm:w-auto" type="submit">View</button>
-              </form>
+                <AdminNavigationSubmit className="btn-secondary w-full sm:w-auto" label="View" />
+              </AdminNavigationForm>
               <div className="flex flex-wrap gap-2">
                 <Link className="btn-secondary inline-flex" href={salesWeekHref(activeTab, lookbackMonths, addDays(selectedWeekStart, -7), activeDailyMetric, selectedSalesRepId)}>
                   Previous week

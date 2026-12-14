@@ -10,7 +10,6 @@
 }
 
 body { background: #fafbf9; }
-button, input, select, textarea, h1, h2, h3, p, a, span, label { letter-spacing: 0 !important; }
 .btn-primary, .btn-secondary { min-height: 36px; gap: 8px; border-radius: 6px; padding: 8px 13px; box-shadow: none; font-size: 13px; line-height: 1.4; }
 .btn-primary:hover, .btn-secondary:hover { transform: none; box-shadow: none; }
 .btn-primary { background: var(--accent); }
@@ -188,11 +187,7 @@ button, input, select, textarea, h1, h2, h3, p, a, span, label { letter-spacing:
 .admin-operations-link-kicker, .admin-operations-link strong { white-space: nowrap; }
 .admin-operations-link > span:not(.admin-operations-link-kicker) { max-width: none; }
 .admin-operations-link b { position: static; grid-column: 2; grid-row: 1 / 4; align-self: center; margin-left: 0; }
-.portal-header, .restock-welcome, .restock-filter-bar { background: #fff; box-shadow: none; backdrop-filter: none; }
-.restock-welcome { border: 0; border-radius: 0; border-bottom: 1px solid #dfe7dd; padding-inline: 0; }
-.restock-filter-bar { border-radius: 6px; }
-.restock-title { font-size: 27px; }
-.restock-product-row { border-radius: 6px; box-shadow: none; }
+.portal-header { background: #fff; box-shadow: none; backdrop-filter: none; }
 .portal-header .nav-pill, .portal-header .portal-header-action { border-radius: 6px; }
 
 @media (max-width: 1280px) {
@@ -260,7 +255,7 @@ button, input, select, textarea, h1, h2, h3, p, a, span, label { letter-spacing:
   .order-items-table td:not(:first-child) { font-size: 11px; padding-left: 10px; }
   .order-subtotal strong { font-size: 19px; }
   .order-fulfillment { padding: 17px; }
-  .fulfillment-submit { position: sticky; bottom: 0; z-index: 20; background: #fbfcf9; padding-block: 12px; border-top: 1px solid #dfe7dd; }
+  .fulfillment-submit { background: #fbfcf9; padding-block: 12px; border-top: 1px solid #dfe7dd; }
   .workspace-section-heading h2 { font-size: 16px; }
   .workspace-section-heading .workspace-text-link { font-size: 11px; }
   .workspace-dialog { padding: 20px; }
@@ -305,4 +300,3 @@ button, input, select, textarea, h1, h2, h3, p, a, span, label { letter-spacing:
   .catalog-pricing-row { grid-template-columns: minmax(0,1fr) 110px; }
   .catalog-pricing-row > label:last-child { grid-column: 1/-1; }
 }
-.admin-shell * { letter-spacing: 0 !important; }

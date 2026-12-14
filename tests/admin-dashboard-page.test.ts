@@ -73,7 +73,10 @@ vi.mock('@/lib/admin-center-scope', () => ({
   getAssignedCenterIdsForAdmin: async () => null,
   scopeCenterRelatedQueryForAdmin: (query: unknown) => query,
 }));
-vi.mock('@/lib/admin-order-status', () => ({ getCachedNewOrderCount: async () => 0 }));
+vi.mock('@/lib/admin-order-status', () => ({
+  getCachedNewOrderCount: async () => (await state.client.from('orders').select('id', { count: 'exact', head: true })
+    .eq('status', 'New').is('archived_at', null)).count ?? 0,
+}));
 vi.mock('@/lib/payroll-status', () => ({ getCachedPayrollStatus: async () => null }));
 vi.mock('@/lib/supabase/server', () => ({ createClient: async () => state.client }));
 vi.mock('next/link', () => ({
@@ -115,6 +118,23 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe('admin dashboard Central calendar ranges', () => {
+  it('counts samples in open fulfillment alongside paid orders, but excludes them from commercial charts', async () => {
+    const createdAt = '2026-10-08T18:00:00Z';
+    state.client = database({ orders: [
+      order('active', createdAt, 10000, { status: 'Processing' }),
+      order('sample', createdAt, 0, { status: 'Processing', order_kind: 'prospecting_sample' }),
+      order('new', createdAt, 0, { status: 'New', order_kind: 'prospecting_sample' }),
+      order('archived', createdAt, 0, { status: 'Processing', order_kind: 'prospecting_sample', archived_at: createdAt }),
+    ] });
+    const markup = await render();
+    expect(markup).toContain('View all 3 open orders');
+    expect(markup).toContain('href="/admin/orders/sample"');
+    expect(markup).toContain('href="/admin/orders/new"');
+    expect(markup).not.toContain('href="/admin/orders/archived"');
+    expect(card(markup, 'Orders').value).toBe('1');
+    expect(card(markup, 'Revenue').value).toBe('$100.00');
+  });
+
   it('excludes the late September $108 order from October totals and includes Central midnight', async () => {
     const october = Array.from({ length: 28 }, (_, index) => order(
       `october-${index}`, index === 0 ? '2026-10-01T05:00:00Z' : '2026-10-08T18:00:00Z',
@@ -245,7 +265,7 @@ describe('admin dashboard Central calendar ranges', () => {
       expect(orders.value).toBe('2');
       expect(orders.barCount).toBe(7);
       expect(orders.visibleBuckets).toEqual([
-        { label: 'Mon', value: '1' }, { label: 'Tue', value: '0' }, { label: 'Wed', value: '0' },
+        { label: 'Sun', value: '1' }, { label: 'Mon', value: '1' }, { label: 'Tue', value: '0' }, { label: 'Wed', value: '0' },
         { label: 'Thu', value: '0' }, { label: 'Fri', value: '0' }, { label: 'Sat', value: '0' },
       ]);
     }

@@ -3,10 +3,10 @@ import 'server-only';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { loadCustomerStockBalances } from '@/lib/customer-stock';
 import {
-  buildPortalRestockData,
+  buildRecurringSummary,
+  buildRestockProducts,
   type PortalProductRow,
   type RecentOrderRow,
-  type RecurringOrderRow,
 } from '@/lib/portal-restock-data';
 
 function throwForQueryError(scope: string, error: { message?: string } | null) {
@@ -15,16 +15,16 @@ function throwForQueryError(scope: string, error: { message?: string } | null) {
   throw new Error('Unable to load Quick Restock right now.');
 }
 
-function isMissingPortalCatalog(error: { code?: string; message?: string } | null) {
+export function isMissingPortalCatalog(error: { code?: string; message?: string } | null) {
   if (!error) return false;
   const message = error.message?.toLocaleLowerCase() ?? '';
   return (
-    (error.code === '42P01' || error.code === 'PGRST205' || message.includes('schema cache')) &&
+    (error.code === '42P01' || error.code === 'PGRST205' || (!error.code && message.includes('schema cache'))) &&
     message.includes('portal_catalog')
   );
 }
 
-async function loadLegacyCatalog(supabase: SupabaseClient, centerId: string): Promise<PortalProductRow[]> {
+export async function loadLegacyCatalog(supabase: SupabaseClient, centerId: string): Promise<PortalProductRow[]> {
   const [assignmentsResult, pricesResult] = await Promise.all([
     supabase.from('user_products').select('product_id').eq('center_id', centerId),
     supabase.from('user_product_prices').select('product_id,price_cents,allow_zero_price').eq('center_id', centerId),
@@ -63,29 +63,53 @@ async function loadLegacyCatalog(supabase: SupabaseClient, centerId: string): Pr
   });
 }
 
+async function loadRecentOrder(supabase: SupabaseClient, centerId: string) {
+  const { data, error } = await supabase
+    .from('orders')
+    .select('id,subtotal_cents,created_at,order_items(id,product_id,product_name_snapshot,qty,unit_price_cents)')
+    .eq('center_id', centerId)
+    .order('created_at', { ascending: false })
+    .order('id', { ascending: false })
+    .limit(1);
+  if (error) throw error;
+  return (data?.[0] ?? null) as RecentOrderRow | null;
+}
+
+async function loadRecurringSummary(supabase: SupabaseClient, centerId: string) {
+  // The scheduler uses next_run_at, including manual schedule changes. Count all
+  // active schedules but transfer just the earliest scheduled date.
+  const { data, count, error } = await supabase
+    .from('recurring_orders')
+    .select('next_run_at', { count: 'exact' })
+    .eq('center_id', centerId)
+    .eq('status', 'active')
+    .order('next_run_at', { ascending: true, nullsFirst: false })
+    .limit(1);
+  if (error) throw error;
+  if (count == null) throw new Error('Missing active schedule count.');
+  return buildRecurringSummary(count, data?.[0]?.next_run_at ?? null);
+}
+
+// Attach a rejection handler immediately, before waiting on the catalog. A
+// missing summary is different from a successful query with no previous order.
+async function optionalSummary<T>(scope: string, query: Promise<T>): Promise<T | undefined> {
+  try {
+    return await query;
+  } catch (error) {
+    console.error(`[quick-restock] ${scope} unavailable`, { code: (error as { code?: string })?.code });
+    return undefined;
+  }
+}
+
 export async function loadPortalRestockData(supabase: SupabaseClient, centerId: string) {
-  const [catalogResult, recentOrderResult, recurringOrdersResult, customerStockBalances] = await Promise.all([
+  const recentOrder = optionalSummary('recent order', loadRecentOrder(supabase, centerId));
+  const recurringSummary = optionalSummary('recurring summary', loadRecurringSummary(supabase, centerId));
+  const [catalogResult, customerStockBalances] = await Promise.all([
     supabase
       .from('portal_catalog')
       .select('product_id,name,description,image_url,category,current_price_cents'),
-    supabase
-      .from('orders')
-      .select('id,subtotal_cents,created_at,order_items(id,product_id,product_name_snapshot,qty,unit_price_cents)')
-      .eq('center_id', centerId)
-      .order('created_at', { ascending: false })
-      .limit(1),
-    supabase
-      .from('recurring_orders')
-      .select('frequency,created_at,last_generated_at')
-      .eq('center_id', centerId)
-      .eq('status', 'active')
-      .order('created_at', { ascending: false })
-      .limit(1000),
     loadCustomerStockBalances(supabase, centerId),
   ]);
-
-  throwForQueryError('recent order', recentOrderResult.error);
-  throwForQueryError('recurring summary', recurringOrdersResult.error);
 
   let productRows: PortalProductRow[];
   if (catalogResult.error && isMissingPortalCatalog(catalogResult.error)) {
@@ -96,10 +120,5 @@ export async function loadPortalRestockData(supabase: SupabaseClient, centerId: 
     productRows = (catalogResult.data ?? []) as PortalProductRow[];
   }
 
-  return buildPortalRestockData({
-    productRows,
-    recentOrder: ((recentOrderResult.data ?? [])[0] ?? null) as RecentOrderRow | null,
-    recurringOrderRows: (recurringOrdersResult.data ?? []) as RecurringOrderRow[],
-    customerStockBalances,
-  });
+  return { products: buildRestockProducts(productRows, customerStockBalances), recentOrder, recurringSummary };
 }

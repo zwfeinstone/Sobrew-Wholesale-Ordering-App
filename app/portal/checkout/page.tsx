@@ -26,7 +26,7 @@ export default async function CheckoutPage(
       .eq('center_id', centerId)
       .eq('is_active', true)
       .order('name', { ascending: true }),
-    getCenterCartProducts(supabase, centerId),
+    getCenterCartProducts(supabase, centerId, { includeImages: true }),
   ]);
 
   return (

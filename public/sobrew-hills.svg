@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 660 108" fill="none" stroke="#757b48" stroke-linejoin="round" stroke-linecap="round">
+  <defs>
+    <pattern width="4" height="4" patternUnits="userSpaceOnUse" id="hatch">
+      <path d="M0 4 4 0" stroke-width=".6"/>
+    </pattern>
+    <g id="tree">
+      <path d="M0 0V-16M0-5l-5-6M0-10l4-5M-1-3C-11-3-8-13-6-13C-4-24 3-23 4-16C9-14 9-4 1-4" fill="url(#hatch)"/>
+    </g>
+    <g id="grove">
+      <use xlink:href="#tree" transform="scale(.6 .8)"/><use xlink:href="#tree" x="10" y="1"/>
+      <use xlink:href="#tree" transform="translate(20 3) scale(.7 .6)"/><use xlink:href="#tree" x="32" y="3"/>
+    </g>
+    <g id="leaves" fill="url(#hatch)">
+      <path d="M0 0Q12-26-1-49Q-10-25 0 0ZM0 0Q30-5 33-25Q12-21 0 0ZM0 0Q-15-31-31-26Q-21-7 0 0Z"/>
+      <path d="M0 5V-42M0 6Q7-10 27-21M0 3Q-8-13-25-22"/>
+    </g>
+  </defs>
+  <circle cx="438" cy="23" r="13"/>
+  <path d="M42 79Q100 51 135 51T208 41Q270 14 326 44T440 49Q508 43 550 29T659 44M116 54Q162 30 218 39M269 32Q343 0 403 46M445 49Q479 24 526 36M552 30Q604 9 657 38"/>
+  <path d="M180 49Q242 21 295 37Q359 66 417 53C382 66 355 65 310 53Q255 36 180 49ZM493 49Q591 15 653 44L645 50Q590 32 493 49Z" fill="url(#hatch)"/>
+  <path d="M238 35Q288 20 325 39M287 31Q342 11 395 45M301 35Q344 20 385 44M320 38Q343 28 371 43M105 58Q184 43 247 69M101 62Q184 47 244 73M470 47Q486 38 509 40"/>
+  <g transform="translate(116 65) scale(.85)"><use xlink:href="#grove"/><use xlink:href="#grove" x="42" y="-2"/></g>
+  <g transform="translate(345 63) scale(.7)"><use xlink:href="#grove"/><use xlink:href="#grove" x="41"/><use xlink:href="#grove" x="87" y="-3"/></g>
+  <use xlink:href="#grove" x="518" y="54"/>
+  <path d="M14 98Q95 50 181 69T311 108M11 103Q93 53 181 72T300 108M178 68Q257 38 382 70C393 77 329 80 350 89L405 109M187 71Q259 41 370 70M198 73Q262 49 357 71M214 77Q267 57 341 73M229 80Q280 66 334 75M243 84Q294 72 320 77"/>
+  <path d="M449 108C414 89 343 90 399 76Q537 36 661 67M462 105Q416 84 411 85Q405 76 484 66M477 107Q425 79 501 68M503 108Q454 82 515 69M539 108Q493 83 531 69M586 108Q540 87 549 70M659 108Q595 84 569 73" stroke-width="1.6"/>
+  <path d="M466 108Q407 78 490 67M470 108Q413 79 496 68M481 108Q432 79 503 68M485 108Q438 80 505 68M490 108Q444 80 508 68M496 108Q449 81 510 69M509 108Q462 81 518 69M515 108Q467 82 521 69M522 108Q474 82 523 69M529 108Q480 82 527 69M545 108Q505 83 534 69M552 108Q509 83 537 69M561 108Q514 83 540 69M570 108Q524 82 542 69M579 108Q532 83 545 69M595 108Q548 84 553 71M605 108Q557 84 556 72M618 108Q567 84 560 72M634 108Q578 84 565 72"/>
+  <path d="M30 110Q78 68 130 69Q208 69 283 109M55 111Q85 76 130 71Q190 73 256 108M86 111Q99 80 130 74Q175 77 226 108M119 110Q114 89 133 77Q174 89 195 109M157 111Q140 90 137 81" stroke-width="2"/>
+  <path d="M39 110Q77 74 106 73M45 110Q77 77 110 73M61 110Q85 77 118 74M68 110Q90 78 119 74M75 110Q91 82 120 74M94 110Q103 78 126 76M102 110Q108 80 128 77M111 110Q111 82 130 77M129 110Q119 92 133 81M139 110Q130 91 133 81M148 110Q136 89 133 81M166 110Q147 87 140 83M174 110Q151 87 141 83M183 110Q154 88 141 83M206 110Q177 88 154 82M217 110Q177 84 154 80M236 110Q186 79 161 77M246 110Q199 81 163 76M268 110Q211 78 171 75M326 110Q276 80 239 80M343 110Q295 78 252 81M363 110Q305 81 282 82M379 110Q332 85 301 82"/>
+  <use xlink:href="#leaves" transform="translate(67 105) rotate(-15)"/><use xlink:href="#leaves" transform="translate(615 97) rotate(18) scale(1.2)"/><use xlink:href="#leaves" transform="translate(651 86) rotate(-10) scale(.75)"/>
+</svg>

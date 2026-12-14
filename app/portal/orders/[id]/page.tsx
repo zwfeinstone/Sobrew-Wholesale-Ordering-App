@@ -1,13 +1,13 @@
 import { notFound } from 'next/navigation';
-import { ClearCart, ReorderButton } from '@/components/cart-client';
+import { ClearCart } from '@/components/cart-client';
 import { OrderStatusBadge, OrderStatusTimeline } from '@/components/order-status';
 import OrderConfirmation from '@/components/order-confirmation';
 import { OrderNotes } from '@/components/order-notes';
 import { requireUser } from '@/lib/auth';
-import { getCenterCartProducts } from '@/lib/center-cart-products';
 import { cartStorageKeyForUser } from '@/lib/cart';
 import { createClient } from '@/lib/supabase/server';
 import { formatAppDateTime, usd } from '@/lib/utils';
+import { loadReorderCatalog, OrderReorder, SavedOrderLines } from '../reorder';
 
 function formatOrderTimestamp(value: string | null) {
   return formatAppDateTime(value);
@@ -32,23 +32,12 @@ export default async function OrderDetail(
     toast === 'order_placed_recurring_error';
   const { data: order } = await supabase.from('orders').select('*').eq('id', params.id).eq('center_id', centerId).single();
   if (!order) return notFound();
-  const [{ data: items }, catalogProducts] = await Promise.all([
-    supabase.from('order_items').select('id,qty,line_total_cents,product_id,product_name_snapshot,unit_price_cents').eq('order_id', order.id),
-    // A saved receipt must remain available even when inventory cannot be refreshed.
-    isOrderConfirmation ? Promise.resolve([]) : getCenterCartProducts(supabase, centerId),
-  ]);
-  const catalogProductById = new Map((catalogProducts ?? []).map((product) => [product.product_id, product]));
-  const reorderItems = (items ?? [])
-    .filter((item: any) => catalogProductById.has(item.product_id))
-    .map((item: any) => {
-      const product = catalogProductById.get(item.product_id)!;
-      return {
-        product_id: item.product_id,
-        name: product.name,
-        price_cents: product.price_cents,
-        qty: item.qty,
-      };
-    });
+  // Only start the shared live lookup after confirming ownership. Confirmation
+  // pages never reorder and must not depend on current stock or prices.
+  const catalog = isOrderConfirmation ? null : loadReorderCatalog(supabase, centerId);
+  const { data: items } = await supabase.from('order_items')
+    .select('id,qty,line_total_cents,product_id,product_name_snapshot,unit_price_cents')
+    .eq('order_id', order.id);
 
   return (
     <div className="space-y-6">
@@ -60,10 +49,11 @@ export default async function OrderDetail(
           subtotalCents={order.subtotal_cents}
           itemCount={(items ?? []).reduce((count, item) => count + item.qty, 0)}
           shipping={order}
+          noInvoice={order.invoice_status === 'not_required'}
           recurringStatus={toast === 'order_placed_recurring_created' ? 'created' : toast === 'order_placed_recurring_error' ? 'error' : 'none'}
         />
       ) : null}
-      <section className={isOrderConfirmation ? 'card' : 'panel'}>
+      <section id="order-summary" className={isOrderConfirmation ? 'card' : 'panel'}>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           {isOrderConfirmation ? <h2 className="text-xl font-semibold text-slate-950">Order summary</h2> : <span className="eyebrow">Order Details</span>}
           <OrderStatusBadge status={order.status} />
@@ -79,23 +69,22 @@ export default async function OrderDetail(
       <OrderNotes notes={order.notes} />
       <div className="card space-y-3">
         {!items?.length ? <p className="text-sm text-slate-500">No line items are attached to this order.</p> : null}
-        {items?.map((i: any) => (
+        {items?.map((i) => (
           <div key={i.id} className="flex flex-col gap-2 border-b border-slate-100 pb-3 last:border-b-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between">
-            <span>{catalogProductById.get(i.product_id)?.name || i.product_name_snapshot || 'Unknown product'} x {i.qty}</span>
+            <span><SavedOrderLines lines={[i]} catalog={catalog} /></span>
             <span className="font-semibold text-slate-950">{usd(i.line_total_cents)}</span>
           </div>
         ))}
       </div>
-      {!isOrderConfirmation ? <div className="sticky-action-bar flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+      {catalog ? <div className="sticky-action-bar flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <p className="text-sm uppercase tracking-[0.18em] text-slate-500">Subtotal</p>
           <p className="mt-2 text-3xl font-semibold text-slate-950">{usd(order.subtotal_cents)}</p>
         </div>
-        <ReorderButton
-          products={catalogProducts}
-          items={reorderItems}
+        <OrderReorder
+          catalog={catalog}
+          lines={items ?? []}
           storageKey={cartStorageKey}
-          label="Reorder & review"
           className="btn-primary inline-flex w-full sm:w-auto"
         />
       </div> : null}

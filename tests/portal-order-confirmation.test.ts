@@ -1,6 +1,6 @@
 import { createElement } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { renderToReadableStream } from 'react-dom/server';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CartItem } from '@/lib/cart';
 
 const fixture = vi.hoisted(() => ({
@@ -95,12 +95,20 @@ beforeEach(() => {
   fixture.stockRpc.mockReset().mockResolvedValue({ data: [], error: null });
 });
 
-async function renderOrder(toast?: string | string[]) {
+afterEach(() => { vi.restoreAllMocks(); });
+
+async function streamOrder(toast?: string | string[]) {
   const Page = (await import('@/app/portal/orders/[id]/page')).default;
-  return renderToStaticMarkup(await Page({
+  return renderToReadableStream(await Page({
     params: Promise.resolve({ id: orderId }),
     searchParams: Promise.resolve(toast === undefined ? {} : { toast }),
   }));
+}
+
+async function renderOrder(toast?: string | string[]) {
+  const stream = await streamOrder(toast);
+  await stream.allReady;
+  return (await new Response(stream).text()).replaceAll('<!-- -->', '');
 }
 
 describe('customer order confirmation', () => {
@@ -111,7 +119,7 @@ describe('customer order confirmation', () => {
   ])('makes the saved order unmistakable for %s without offering immediate reorder', async (toast) => {
     const html = await renderOrder(toast);
 
-    expect(html).toMatch(/<h1\b[^>]*>Your order is placed\.<\/h1>/);
+    expect(html).toMatch(/<h1\b[^>]*>Order placed<\/h1>/);
     expect(html.match(/<h1\b/g)).toHaveLength(1);
     expect(html).toContain('$180.00');
     expect(html).toContain('Order subtotal · 5 items');
@@ -139,18 +147,36 @@ describe('customer order confirmation', () => {
     }
   });
 
+  it('does not promise an invoice on an invoice-free release', async () => {
+    fixture.orders[0].invoice_status = 'not_required';
+    fixture.orders[0].subtotal_cents = 0;
+    const html = await renderOrder('order_placed');
+    expect(html).toContain('No additional invoice is required');
+    expect(html).not.toContain('send an invoice');
+    expect(html).toContain('href="#order-summary"');
+  });
+
+  it('does not promise an invoice on a newly reserved zero-dollar delivery before billing runs', async () => {
+    fixture.orders[0].invoice_status = 'not_invoiced';
+    fixture.orders[0].subtotal_cents = 0;
+    const html = await renderOrder('order_placed');
+    expect(html).toContain('Deliveries from a purchased batch need no additional invoice');
+    expect(html).not.toContain('send an invoice');
+    expect(fixture.stockRpc).not.toHaveBeenCalled();
+  });
+
   it('keeps confirmation visible when the customer reloads their saved order confirmation', async () => {
     await renderOrder('order_placed');
     const reloaded = await renderOrder('order_placed');
 
-    expect(reloaded).toMatch(/<h1\b[^>]*>Your order is placed\.<\/h1>/);
+    expect(reloaded).toMatch(/<h1\b[^>]*>Order placed<\/h1>/);
     expect(fixture.reorder).not.toHaveBeenCalled();
   });
 
   it.each([undefined, 'unrelated_notice', ['order_placed']])('preserves deliberate reorder from order history for toast %j', async (toast) => {
     const html = await renderOrder(toast);
 
-    expect(html).not.toContain('Your order is placed.');
+    expect(html).not.toContain('Order placed');
     expect(html).toContain('Reorder &amp; review');
     expect(fixture.clearCart).not.toHaveBeenCalled();
     expect(fixture.reorder).toHaveBeenCalledOnce();
@@ -163,15 +189,53 @@ describe('customer order confirmation', () => {
 
   it('keeps the saved receipt available without querying current stock', async () => {
     fixture.stockRpc.mockRejectedValue(new Error('Inventory temporarily unavailable'));
-    expect(await renderOrder('order_placed')).toContain('Your order is placed.');
+    expect(await renderOrder('order_placed')).toContain('Order placed');
     expect(fixture.stockRpc).not.toHaveBeenCalled();
   });
 
-  it('does not show a confirmation or clear the cart for another center’s order', async () => {
+  it('streams saved order details and totals while the reorder stock check is pending', async () => {
+    let release!: () => void;
+    fixture.stockRpc.mockReturnValueOnce(new Promise(resolve => {
+      release = () => resolve({ data: [], error: null });
+    }));
+    const reader = (await streamOrder()).getReader();
+    const decoder = new TextDecoder();
+    let html = '';
+    try {
+      while (!html.includes('Checking items')) {
+        const part = await reader.read();
+        if (part.done) break;
+        html += decoder.decode(part.value, { stream: true });
+      }
+      expect(html).toContain('Limited roast × 1');
+      expect(html).toContain('$180.00');
+      expect(html).toContain('Deliver to reception.');
+      expect(fixture.reorder).not.toHaveBeenCalled();
+    } finally {
+      release();
+    }
+    while (!(await reader.read()).done) { /* consume deferred action */ }
+    expect(fixture.reorder).toHaveBeenCalledOnce();
+  });
+
+  it('keeps saved details available and disables reorder when live inventory fails', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    fixture.stockRpc.mockRejectedValueOnce(new Error('Inventory temporarily unavailable'));
+    const html = await renderOrder();
+    expect(html).toContain('Limited roast × 1');
+    expect(html).toContain('$180.00');
+    expect(html).toContain('Deliver to reception.');
+    expect(html).toContain('Reorder temporarily unavailable');
+    expect(fixture.clearCart).not.toHaveBeenCalled();
+    expect(fixture.reorder).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, 'order_placed'])('rejects another center’s order before any catalog or stock checks for toast %j', async (toast) => {
     fixture.orders[0].center_id = 'another-center';
 
-    await expect(renderOrder('order_placed')).rejects.toThrow('not-found');
+    await expect(renderOrder(toast)).rejects.toThrow('not-found');
     expect(fixture.queries).toEqual([{ table: 'orders', filters: { id: orderId, center_id: 'customer-center' } }]);
+    expect(fixture.stockRpc).not.toHaveBeenCalled();
     expect(fixture.clearCart).not.toHaveBeenCalled();
     expect(fixture.reorder).not.toHaveBeenCalled();
   });
@@ -180,7 +244,7 @@ describe('customer order confirmation', () => {
     fixture.centerId = null;
     fixture.orders[0].center_id = fixture.userId;
 
-    expect(await renderOrder('order_placed')).toContain('Your order is placed.');
+    expect(await renderOrder('order_placed')).toContain('Order placed');
     expect(fixture.queries[0]).toEqual({ table: 'orders', filters: { id: orderId, center_id: fixture.userId } });
   });
 });

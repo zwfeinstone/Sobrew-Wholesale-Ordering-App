@@ -3,6 +3,9 @@ import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import PayrollRun, { type PayrollRunRow } from '@/components/payroll-run';
 import '@/app/globals.css';
+import '@/app/workspace.css';
+import '@/app/brand.css';
+import '@/app/staff.css';
 import '@/app/admin/payroll/payroll.css';
 
 type Call = { kind: 'approve' | 'payment'; status: 'pending' | 'complete'; fields: Record<string, string>; paymentRows?: PayrollRunRow['snapshot'][] };

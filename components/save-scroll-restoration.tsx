@@ -57,8 +57,18 @@ function scrollBounds() {
 export function SaveScrollRestoration() {
   useEffect(() => {
     let frame: number | null = null;
+    let navigationTimer: number | null = null;
     let pendingSubmitCleanupTimer: number | null = null;
     let settleTimer: number | null = null;
+    let contentObserver: MutationObserver | null = null;
+
+    const cancelRestore = () => {
+      if (navigationTimer !== null) window.clearTimeout(navigationTimer);
+      if (frame !== null) window.cancelAnimationFrame(frame);
+      if (settleTimer !== null) window.clearTimeout(settleTimer);
+      contentObserver?.disconnect();
+      contentObserver = null;
+    };
 
     const restoreSavedScroll = () => {
       const snapshot = readSavedScrollSnapshot();
@@ -70,6 +80,20 @@ export function SaveScrollRestoration() {
       }
 
       const restore = () => {
+        // The action result can arrive before its refreshed form. A short
+        // loading panel cannot yet accommodate the saved scroll position.
+        if (document.querySelector('[data-save-scroll-pending]')) {
+          if (!contentObserver) {
+            contentObserver = new MutationObserver(() => {
+              if (document.querySelector('[data-save-scroll-pending]')) return;
+              contentObserver?.disconnect();
+              contentObserver = null;
+              restoreSavedScroll();
+            });
+            contentObserver.observe(document.body, { childList: true, subtree: true });
+          }
+          return;
+        }
         const position = clampScrollPosition(decision.x, decision.y, scrollBounds());
         window.scrollTo({ left: position.x, top: position.y, behavior: 'auto' });
         clearSavedScrollSnapshot();
@@ -82,13 +106,15 @@ export function SaveScrollRestoration() {
     };
 
     const scheduleRestore = () => {
-      window.setTimeout(restoreSavedScroll, 0);
+      cancelRestore();
+      navigationTimer = window.setTimeout(restoreSavedScroll, 0);
     };
 
     const handleSubmit = (event: SubmitEvent) => {
       if (!(event.target instanceof HTMLFormElement)) return;
 
       const form = event.target;
+      cancelRestore();
       if (!shouldStoreFormScroll({
         actionAttribute: form.getAttribute('action'),
         currentHref: window.location.href,
@@ -130,7 +156,7 @@ export function SaveScrollRestoration() {
 
     window.history.replaceState = function replaceState(data: unknown, unused: string, url?: string | URL | null) {
       const result = originalReplaceState.call(window.history, data, unused, url);
-      scheduleRestore();
+      if (url != null) scheduleRestore();
       return result;
     };
 
@@ -145,9 +171,8 @@ export function SaveScrollRestoration() {
       window.removeEventListener('popstate', scheduleRestore);
       window.history.pushState = originalPushState;
       window.history.replaceState = originalReplaceState;
-      if (frame !== null) window.cancelAnimationFrame(frame);
+      cancelRestore();
       if (pendingSubmitCleanupTimer !== null) window.clearTimeout(pendingSubmitCleanupTimer);
-      if (settleTimer !== null) window.clearTimeout(settleTimer);
     };
   }, []);
 

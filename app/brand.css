@@ -1,0 +1,111 @@
+/* Shared typography and controls. Native fonts paint without a font request. */
+:root {
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
+  --sb-serif: "Iowan Old Style", "Palatino Linotype", Georgia, "Times New Roman", serif;
+  --sb-paper: #fbfaf6;
+  --sb-pine: #0d382d;
+  --sb-sage: #e9efdf;
+  --sb-cream: #faf6ea;
+  --accent: #104d39;
+  --accent-strong: #083b2b;
+  --accent-soft: #e7efdf;
+  --ink: #142a24;
+  --muted: #54625b;
+  --border: #dadbd2;
+  --surface: #fff;
+  --shadow: 0 2px 5px #152f2206;
+}
+body { background: var(--sb-paper); color: var(--ink); }
+body::before { content: none; }
+:where(button, a, input, label, select, textarea, summary) { touch-action: manipulation; }
+:where(button, input, select, textarea) { accent-color: var(--accent); }
+:where(button, input, select, textarea, a, summary):focus-visible { outline: 3px solid #237058; outline-offset: 3px; }
+:where(button, summary, select):not(:disabled) { cursor: pointer; }
+.btn-primary, .btn-secondary, .input, .icon-button { border-radius: 8px; min-height: 42px; }
+.btn-primary, .btn-secondary { font-size: .9rem; line-height: 1.3; gap: 8px; padding: .65rem 1rem; }
+.btn-primary { color: white; background: var(--accent); border-color: var(--accent); }
+.btn-primary:hover:not(:disabled) { background: var(--accent-strong); }
+.btn-secondary { color: var(--accent-strong); background: white; border-color: #bdc8bc; }
+.btn-secondary:hover:not(:disabled), .icon-button:hover:not(:disabled) { border-color: var(--accent); background: #f3f6ee; }
+.icon-button { width: 42px; }
+.input { border-color: #b8c1b9; font-size: .94rem; }
+.input::placeholder { color: #66736d; }
+.input:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); box-shadow: none; }
+.page-title, .login-story-panel h2, .login-form h1 {
+  font-family: var(--sb-serif);
+  font-weight: 700;
+  font-size: clamp(2rem, 3.25vw, 3rem);
+  line-height: 1.08;
+  letter-spacing: -.032em;
+  color: var(--sb-pine);
+  text-wrap: balance;
+}
+.card, .panel, .stat-card, .subtle-panel { border-color: var(--border); border-radius: 11px; }
+.eyebrow { font-size: .69rem; letter-spacing: .12em; font-weight: 700; color: var(--accent); }
+.eyebrow + .page-title { margin-top: .45rem; }
+.page-subtitle { color: var(--muted); max-width: 74ch; margin-top: .55rem; }
+.login-shell { min-height: 100svh; }
+.login-card { border-radius: 16px; box-shadow: 0 12px 50px #292f1a0c; }
+.login-story-panel { background: #10382e; color: var(--sb-cream); }
+.login-story-panel h2 { color: inherit; font-size: clamp(2rem, 4vw, 3.2rem); }
+.login-story-panel > div > p:last-child, .login-desktop-brand span, .login-story-footnote { color: #d9e2d6; }
+.login-story-footnote { border: 0; letter-spacing: .015em; }
+.login-story-footnote::before {
+  display: block;
+  content: "";
+  background: center 64% / 100% auto no-repeat url(/sobrew-road.svg);
+  height: clamp(80px, 9vw, 130px);
+  margin-block: -1.4rem 1rem;
+  opacity: .85;
+}
+.login-form .input, .login-form .btn-primary { min-height: 48px; font-size: 1rem; }
+.login-form > div > p:last-child { color: var(--muted); }
+@media (max-width: 767px) {
+  .input, .admin-main .input, input[type=search] { font-size: 16px; }
+  .btn-primary, .btn-secondary, .icon-button, .input { min-height: 44px; }
+  .login-form-panel { padding: clamp(1rem, 5vw, 1.5rem); }
+  .login-story-footnote::before { background-size: auto 125%; }
+}
+@media print { body { background: white; } }
+
+/* Lightweight coffee illustration when an assigned product has no photo. */
+.coffee-thumb {
+  --pack: #2b5338;
+  display: block;
+  position: relative;
+  aspect-ratio: 1;
+  container-type: inline-size;
+}
+.coffee-thumb[data-tone="charcoal"] { --pack: #363432; }
+.coffee-thumb[data-tone="clay"] { --pack: #ad5535; }
+.coffee-thumb[data-tone="oat"] { --pack: #c8a675; }
+.coffee-thumb::before {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 10%;
+  background: radial-gradient(ellipse, #3928183a, transparent 68%);
+}
+.coffee-pouch {
+  position: absolute;
+  inset: 2% 12% 5%;
+  border-radius: 10% 10% 4% 5%;
+  clip-path: polygon(7% 0, 93% 0, 92% 8%, 100% 21%, 100% 98%, 93% 100%, 9% 100%, 0 98%, 0 23%, 8% 8%);
+  background:
+    linear-gradient(180deg, #0001, #fff2 4%, #0005 6%, transparent 8%, transparent 88%, #0003),
+    linear-gradient(100deg, #0002, #fff2 8%, #0003 13%, transparent 20%, #fff1 50%, #0002 88%, #fff2 91%, #0003),
+    var(--pack);
+}
+.coffee-label {
+  position: absolute;
+  inset: 28% 14% 11% 18%;
+  border-radius: 3%;
+  background: #f5ecd7 url(/sobrew-hills.svg) 56% bottom / auto 66% no-repeat;
+  color: #352b20;
+  text-align: center;
+  padding-top: 7%;
+  font: 700 11cqw/1.2 var(--sb-serif);
+  letter-spacing: -.04em;
+}

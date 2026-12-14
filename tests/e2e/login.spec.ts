@@ -11,7 +11,7 @@ test.describe('public login', () => {
     await expect(page.getByRole('heading', { name: 'Welcome back' })).toBeVisible();
   });
 
-  test('keeps sign-in first, keyboard accessible, and free of serious accessibility violations', async ({ page }) => {
+  test('keeps sign-in first, keyboard accessible, and free of serious accessibility violations', async ({ page }, testInfo) => {
     await page.goto('/login');
 
     const email = page.getByLabel('Email address');
@@ -21,6 +21,7 @@ test.describe('public login', () => {
 
     await expect(page.getByRole('heading', { name: 'Welcome back' })).toBeVisible();
     await expect(email).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath('signin.png'), fullPage: true });
     await expect(password).toBeVisible();
     await expect(submit).toBeVisible();
     await expect(mission).toBeVisible();
@@ -128,33 +129,43 @@ test.describe('public password recovery', () => {
 
   test('keeps request errors visible and offers another attempt', async ({ page }) => {
     await page.goto('/forgot-password?error=email');
-    await expect(page.getByRole('alert')).toHaveText('Enter a valid email address.');
+    await expect(page.getByRole('main').getByRole('alert')).toHaveText('Enter a valid email address.');
     await expect(page.getByLabel('Email address')).toHaveAttribute('aria-invalid', 'true');
 
     await page.goto('/forgot-password?error=unavailable');
-    await expect(page.getByRole('alert')).toContainText('try again');
+    await expect(page.getByRole('main').getByRole('alert')).toContainText('try again');
     await expect(page.getByRole('button', { name: 'Send reset link' })).toBeVisible();
   });
 
   test('offers a new link for invalid or expired recovery URLs', async ({ page }) => {
     await page.goto('/reset-password?error=invalid_link');
 
-    await expect(page.getByRole('alert')).toContainText('invalid or has expired');
+    await expect(page.getByRole('main').getByRole('alert')).toContainText('invalid or has expired');
     await expect(page.getByLabel('New password', { exact: true })).toHaveCount(0);
     await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', /noindex.*nofollow/);
     await page.getByRole('link', { name: 'Request a new reset link', exact: true }).click();
     await expect(page).toHaveURL(/\/forgot-password$/);
 
     await page.goto('/reset-password?token_hash=invalid');
-    await expect(page.getByRole('alert')).toContainText('invalid or has expired');
+    await expect(page.getByRole('main').getByRole('alert')).toContainText('invalid or has expired');
     await expect(page.getByRole('button', { name: 'Continue to reset password' })).toHaveCount(0);
   });
 
-  test('requires confirmation before using a recovery token and cleans its URL', async ({ page }) => {
+  test('rejects malformed links even if another tab has a pending recovery', async ({ page }) => {
+    for (const query of ['token_hash=', 'code=', 'code=first&code=second', 'token_hash=bad%0Avalue']) {
+      await page.goto('/auth/recovery?token_hash=' + 'f'.repeat(64));
+      await expect(page.getByRole('button', { name: 'Continue to reset password' })).toBeVisible();
+      await page.goto('/reset-password?' + query);
+      await expect(page.getByRole('main').getByRole('alert')).toContainText('invalid or has expired');
+      await expect(page.getByRole('button', { name: 'Continue to reset password' })).toHaveCount(0);
+    }
+  });
+
+  test('requires confirmation before using a recovery token and cleans its URL', async ({ page, baseURL }) => {
     const exampleToken = 'a'.repeat(64);
     await page.goto(`/reset-password?token_hash=${exampleToken}`);
 
-    await expect(page).toHaveURL(/\/reset-password$/);
+    await expect(page).toHaveURL(new URL('/reset-password', baseURL).href);
     await expect(page.getByRole('button', { name: 'Continue to reset password' })).toBeVisible();
     await expect(page.getByLabel('New password', { exact: true })).toHaveCount(0);
     expect(await page.content()).not.toContain(exampleToken);
@@ -162,13 +173,40 @@ test.describe('public password recovery', () => {
     await expect(page.locator('meta[name="referrer"]')).toHaveAttribute('content', 'no-referrer');
   });
 
-  test('keeps a pending reset available after a temporary verification outage', async ({ page }) => {
+  test('keeps the cookie jar and recovery credentials out of HTML and React responses', async ({ page, baseURL }) => {
+    const origin = new URL(baseURL!).origin;
+    const cookieSentinel = 'synthetic-private-cookie-value';
+    await page.context().addCookies([{ name: 'qa-private', value: cookieSentinel, url: origin, httpOnly: true }]);
+
+    for (const [key, credential] of [['token_hash', 'd'.repeat(64)], ['code', 'synthetic-recovery-code_for-local-qa']]) {
+      const callback = await page.request.get('/reset-password?' + new URLSearchParams({ [key]: credential }), { maxRedirects: 0 });
+      expect(callback.status()).toBe(303);
+      expect(new URL(callback.headers().location, origin).href).toBe(origin + '/reset-password');
+      expect(callback.headers()['cache-control']).toContain('no-store');
+      expect(await callback.text()).not.toContain(credential);
+      const stored = (await page.context().cookies(origin + '/reset-password')).find(item => item.name === 'sobrew-password-recovery');
+      expect(stored).toMatchObject({ httpOnly: true, path: '/reset-password', sameSite: 'Lax' });
+
+      const document = await page.goto('/reset-password');
+      await expect(page.getByRole('button', { name: 'Continue to reset password' })).toBeVisible();
+      const flight = await page.request.get('/reset-password', { headers: { RSC: '1' } });
+      expect(flight.headers()['content-type']).toContain('text/x-component');
+      const results = [await document!.text(), await page.content(), await flight.text(), await page.evaluate(() => window.document.cookie)];
+      for (const text of results) {
+        for (const secret of [credential, stored!.value, cookieSentinel]) {
+          expect(text.includes(secret), 'Recovery response must exclude credentials and private cookies').toBe(false);
+        }
+      }
+    }
+  });
+
+  test('keeps a pending reset available after a temporary verification outage', async ({ page, baseURL }) => {
     const exampleToken = 'b'.repeat(64);
     await page.goto(`/auth/recovery?token_hash=${exampleToken}&type=recovery`);
-    await expect(page).toHaveURL(/\/reset-password$/);
+    await expect(page).toHaveURL(new URL('/reset-password', baseURL).href);
 
     await page.goto('/reset-password?error=recovery_unavailable');
-    await expect(page.getByRole('alert')).toContainText('Please try again');
+    await expect(page.getByRole('main').getByRole('alert')).toContainText('Please try again');
     await expect(page.getByRole('button', { name: 'Continue to reset password' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Request a new reset link', exact: true })).toHaveCount(0);
     expect(await page.content()).not.toContain(exampleToken);
@@ -206,7 +244,7 @@ test.describe('public password recovery', () => {
 
   test('offers sign-in after an uncertain update without inviting another password mutation', async ({ page }) => {
     await page.goto('/reset-password?error=update_unconfirmed');
-    await expect(page.getByRole('alert')).toContainText('couldn’t confirm the password change');
+    await expect(page.getByRole('main').getByRole('alert')).toContainText('couldn’t confirm the password change');
     await expect(page.getByLabel('New password', { exact: true })).toHaveCount(0);
     await page.getByRole('link', { name: 'Try signing in', exact: true }).click();
     await expect(page).toHaveURL(/\/login$/);

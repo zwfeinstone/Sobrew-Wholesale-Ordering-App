@@ -1,5 +1,6 @@
 'use client';
 
+import { Minus, Plus, X } from 'lucide-react';
 import { useRef, useState } from 'react';
 
 export type ProductBoxInventoryOption = {
@@ -20,6 +21,16 @@ type ProductBoxUsageRow = {
 
 function makeRowId(index: number) {
   return `box-row-${index}`;
+}
+
+function BoxQuantity({ value, index, disabled }: { value?: number; index: number; disabled: boolean }) {
+  const input = useRef<HTMLInputElement>(null);
+  return <div className="sb-box-quantity">
+    <button type="button" disabled={disabled} aria-label={`Decrease box quantity, row ${index + 1}`} onClick={() => input.current?.stepDown()}><Minus /></button>
+    <input ref={input} aria-label={`Total quantity, row ${index + 1}`} disabled={disabled} type="number"
+      min="0" step="1" name="box_quantity" defaultValue={value ?? ''} placeholder="0" />
+    <button type="button" disabled={disabled} aria-label={`Increase box quantity, row ${index + 1}`} onClick={() => input.current?.stepUp()}><Plus /></button>
+  </div>;
 }
 
 export function ProductBoxUsageFields({
@@ -54,77 +65,33 @@ export function ProductBoxUsageFields({
   if (!requiredLines.length) return null;
 
   return (
-    <div className="product-box-usage space-y-4">
-      <div className="rounded-2xl border border-slate-200 bg-white/70 p-4 text-sm text-slate-700">
-        <p className="font-semibold text-slate-950">Applies to</p>
-        <ul className="mt-2 list-disc space-y-1 pl-5">
-          {requiredLines.map((line) => (
-            <li key={line.id}>{line.label}</li>
-          ))}
-        </ul>
-      </div>
-
+    <div className="product-box-usage space-y-3">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <h3 className="font-semibold">Product boxes</h3>
+        <button className="workspace-text-link" disabled={!boxItems.length} onClick={addRow} type="button">
+          <Plus />Add box size
+        </button>
+      </header>
+      <details className="text-sm">
+        <summary>Applies to {requiredLines.length} bag {requiredLines.length === 1 ? 'item' : 'items'}</summary>
+        <ul className="mt-2 list-disc space-y-1 pl-5">{requiredLines.map(line => <li key={line.id}>{line.label}</li>)}</ul>
+      </details>
       {recipeBoxCoveredLabels.length ? (
-        <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-4 text-sm leading-6 text-amber-900">
-          Enter only the boxes used for the bag items listed above. These items already include boxes in their recipes: {recipeBoxCoveredLabels.join(', ')}.
-        </div>
+        <p className="workspace-notice">Enter only the boxes used for the bag items above. These items already include boxes in their recipes: {recipeBoxCoveredLabels.join(', ')}.</p>
       ) : null}
-
       {!boxItems.length ? (
-        <div className="rounded-2xl border border-rose-200 bg-rose-50/70 p-4 text-sm text-rose-800">
-          No active box materials are available. Carrier shipments still need an active box material; local deliveries can be shipped with 0 boxes after confirmation.
-        </div>
+        <p className="workspace-notice is-error">No active box materials are available. Carrier shipments require box materials. Local deliveries can use 0 boxes after confirmation.</p>
       ) : null}
-
-      <div className="space-y-3 rounded-2xl border border-slate-200 bg-white/70 p-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="min-w-0 flex-[1_1_16rem] font-semibold text-slate-950">Total product boxes for these bag items</p>
-          <button
-            className="btn-secondary shrink-0 whitespace-nowrap"
-            disabled={!boxItems.length}
-            onClick={addRow}
-            type="button"
-          >
-            Add box size
-          </button>
+      {rows.map((row, index) => (
+        <div key={row.id} className="product-box-usage-row">
+          <select className="input min-w-0" aria-label={`Box size, row ${index + 1}`} disabled={!boxItems.length} name="box_inventory_item_id" defaultValue={row.inventoryItemId ?? ''}>
+            <option value="">Select box</option>
+            {boxItems.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+          </select>
+          <BoxQuantity value={row.quantity} index={index} disabled={!boxItems.length} />
+          {rows.length > 1 ? <button className="icon-button" aria-label={`Remove box, row ${index + 1}`} onClick={() => removeRow(row.id)} type="button"><X /></button> : null}
         </div>
-        <div className="space-y-3">
-          {rows.map((row) => (
-            <div key={row.id} className="product-box-usage-row grid min-w-0 grid-cols-1 items-end gap-3">
-              <label className="flex min-w-0 flex-col gap-2 text-sm font-medium text-slate-700">
-                Box size
-                <select className="input min-w-0" disabled={!boxItems.length} name="box_inventory_item_id" defaultValue={row.inventoryItemId ?? ''}>
-                  <option value="">Select box</option>
-                  {boxItems.map((item) => (
-                    <option key={item.id} value={item.id}>{item.label}</option>
-                  ))}
-                </select>
-              </label>
-              <label className="flex min-w-0 flex-col gap-2 text-sm font-medium text-slate-700">
-                Total quantity
-                <input
-                  className="input min-w-0"
-                  disabled={!boxItems.length}
-                  min="0"
-                  name="box_quantity"
-                  defaultValue={row.quantity ?? ''}
-                  placeholder="0"
-                  step="1"
-                  type="number"
-                />
-              </label>
-              <button
-                className="rounded-full border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-700 transition-all duration-200 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
-                disabled={rows.length <= 1}
-                onClick={() => removeRow(row.id)}
-                type="button"
-              >
-                Remove
-              </button>
-            </div>
-          ))}
-        </div>
-      </div>
+      ))}
     </div>
   );
 }

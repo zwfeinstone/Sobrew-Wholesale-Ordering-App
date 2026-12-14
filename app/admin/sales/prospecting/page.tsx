@@ -47,7 +47,7 @@ export default async function ProspectingPage(props: { searchParams?: Promise<Se
     {messages[toast] ? <StatusToast message={messages[toast]} tone="success" /> : null}
     {toast === 'missing_lead' ? <StatusToast message="That lead is no longer in your assigned queue." tone="error" /> : null}
     <header className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-      <div><p className="text-xs font-semibold uppercase tracking-wider text-teal-700">Prospecting</p><h1 className="mt-1 text-2xl font-semibold tracking-tight text-slate-950">Your next conversation</h1><p className="mt-1 text-sm text-slate-500">Follow up, work new leads, and keep every next step clear.</p></div>
+      <div><p className="text-xs font-semibold uppercase tracking-wider text-teal-700">Prospecting</p><h1 className="page-title mt-1">Your next conversation</h1><p className="mt-1 text-sm text-slate-500">Follow up, work new leads, and keep every next step clear.</p></div>
       <div className="flex flex-wrap gap-2">
         <details className="relative"><summary className="btn-secondary cursor-pointer list-none">Samples</summary><div className="absolute right-0 z-40 mt-2 w-56 rounded-xl border border-slate-200 bg-white p-2 shadow-lg"><Link className="block rounded-lg p-2 text-sm hover:bg-slate-50" href="/admin/sales/prospecting/sample-order">Order shipment</Link><Link className="block rounded-lg p-2 text-sm hover:bg-slate-50" href="/admin/sales/prospecting/sample-boxes">Sample cost &amp; history</Link></div></details>
         {current.isOwner ? <Link className="btn-secondary" href="/admin/sales/prospecting/admin">Manage</Link> : null}

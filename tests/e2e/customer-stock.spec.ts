@@ -114,3 +114,20 @@ test('checkout rejects a stale combined quantity that exceeds the shared balance
   await expect.poll(() => page.evaluate(() => window.checkoutFixture.readCart().reduce((sum, item) => sum + item.qty, 0))).toBe(1000);
   expect(await page.evaluate(() => sessionStorage.getItem('checkout-fixture-accepted-posts'))).toBeNull();
 });
+
+test('typing on Restock respects the shared quantity limit before review', async ({ page }) => {
+  await openFixture(page, '/portal?shared_stock=1');
+  const ground = page.getByRole('spinbutton', { name: 'Quantity for Custom 8-ounce bags - Ground' });
+  const wholeBean = page.getByRole('spinbutton', { name: 'Quantity for Custom 8-ounce bags - Whole Bean' });
+  await ground.fill('777');
+  await ground.press('Enter');
+  await expect(wholeBean).toHaveAttribute('max', '223');
+  await wholeBean.fill('250');
+  await wholeBean.press('Enter');
+  await expect(wholeBean).toHaveValue('223');
+  expect(await page.evaluate(() => window.checkoutFixture.readCart().map((item) => item.qty))).toEqual([777, 223]);
+  await page.getByRole('searchbox', { name: 'Search products' }).fill('missing');
+  await expect(page.getByText('No products match those filters.')).toBeVisible();
+  await page.getByRole('button', { name: 'Reset filters' }).click();
+  await expect(ground).toHaveValue('777');
+});

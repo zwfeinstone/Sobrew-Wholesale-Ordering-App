@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { buildPortalRestockData, type PortalProductRow } from '@/lib/portal-restock-data';
+import type { CustomerStockBalance } from '@/lib/customer-stock';
+import {
+  buildRecentOrderSummary, buildRecurringSummary, buildRestockProducts, type PortalProductRow, type RecentOrderRow,
+} from '@/lib/portal-restock-data';
 
 const catalog: PortalProductRow[] = [
   {
@@ -12,16 +15,24 @@ const catalog: PortalProductRow[] = [
   },
 ];
 
-describe('buildPortalRestockData', () => {
+function buildOrderPreview(input: {
+  productRows: PortalProductRow[];
+  customerStockBalances?: CustomerStockBalance[];
+  recentOrder: RecentOrderRow | null;
+}) {
+  const products = buildRestockProducts(input.productRows, input.customerStockBalances);
+  return { products, recentOrder: buildRecentOrderSummary(input.recentOrder, products) };
+}
+
+describe('Restock order preview', () => {
   it('shows the finite allocation and limits reorder quantities to remaining availability', () => {
     const customerStockBalances = [{
       allocation_id: 'batch', product_id: 'coffee', initial_quantity: 1000,
       available_quantity: 900, reserved_quantity: 100, on_hand_quantity: 1000,
     }];
-    const result = buildPortalRestockData({
+    const result = buildOrderPreview({
       productRows: [{ ...catalog[0], current_price_cents: 0 }],
       customerStockBalances,
-      recurringOrderRows: [],
       recentOrder: {
         id: 'initial-purchase', created_at: null, subtotal_cents: 690000,
         order_items: [{ id: 'batch-line', product_id: 'coffee', product_name_snapshot: 'Custom bags', qty: 1000, unit_price_cents: 690 }],
@@ -34,10 +45,9 @@ describe('buildPortalRestockData', () => {
 
   it('caps the recent reorder across both variants in the shared allocation', () => {
     const productRows = ['ground', 'whole'].map((id) => ({ ...catalog[0], product_id: id, name: id, current_price_cents: 0 }));
-    const result = buildPortalRestockData({
+    const result = buildOrderPreview({
       productRows,
       customerStockBalances: productRows.map((product) => ({ allocation_id: 'batch', product_id: product.product_id, shared_product_count: 2, initial_quantity: 1000, available_quantity: 1000, reserved_quantity: 0, on_hand_quantity: 1000 })),
-      recurringOrderRows: [],
       recentOrder: { id: 'mixed', created_at: null, subtotal_cents: 0, order_items: productRows.map((product, i) => ({ id: product.product_id, product_id: product.product_id, product_name_snapshot: product.name, qty: i === 0 ? 600 : 500, unit_price_cents: 0 })) },
     });
     expect(result.recentOrder?.items.map((item) => item.qty)).toEqual([600, 400]);
@@ -45,10 +55,9 @@ describe('buildPortalRestockData', () => {
   });
 
   it('keeps exhausted allocations visible but excludes them from one-click reorder', () => {
-    const result = buildPortalRestockData({
+    const result = buildOrderPreview({
       productRows: catalog,
       customerStockBalances: [{ allocation_id: 'batch', product_id: 'coffee', initial_quantity: 1000, available_quantity: 0, reserved_quantity: 0, on_hand_quantity: 0 }],
-      recurringOrderRows: [],
       recentOrder: { id: 'delivery', created_at: null, subtotal_cents: 0, order_items: [{ id: 'line', product_id: 'coffee', product_name_snapshot: 'Bags', qty: 100, unit_price_cents: 0 }] },
     });
     expect(result.products).toHaveLength(1);
@@ -56,7 +65,7 @@ describe('buildPortalRestockData', () => {
   });
 
   it('uses current catalog pricing for reorder items and reports unavailable quantities', () => {
-    const result = buildPortalRestockData({
+    const result = buildOrderPreview({
       productRows: catalog,
       recentOrder: {
         id: 'order-1',
@@ -79,7 +88,6 @@ describe('buildPortalRestockData', () => {
           },
         ],
       },
-      recurringOrderRows: [],
     });
 
     expect(result.recentOrder).toMatchObject({
@@ -95,7 +103,7 @@ describe('buildPortalRestockData', () => {
   });
 
   it('keeps a recent-order summary when every previous item is unavailable', () => {
-    const result = buildPortalRestockData({
+    const result = buildOrderPreview({
       productRows: catalog,
       recentOrder: {
         id: 'order-2',
@@ -109,7 +117,6 @@ describe('buildPortalRestockData', () => {
           unit_price_cents: 925,
         }],
       },
-      recurringOrderRows: [],
     });
 
     expect(result.recentOrder).toMatchObject({
@@ -121,17 +128,12 @@ describe('buildPortalRestockData', () => {
     expect(result.recentOrder?.items).toEqual([]);
   });
 
-  it('summarizes active recurring schedules and selects the earliest next date', () => {
-    const result = buildPortalRestockData({
-      productRows: catalog,
-      recentOrder: null,
-      recurringOrderRows: [
-        { frequency: '4_weeks', created_at: '2026-07-01T12:00:00.000Z', last_generated_at: null },
-        { frequency: '1_week', created_at: '2026-07-05T12:00:00.000Z', last_generated_at: null },
-      ],
-    });
+  it('shows a first order state for a new account', () => {
+    expect(buildRecentOrderSummary(null, buildRestockProducts(catalog))).toBeNull();
+  });
 
-    expect(result.recentOrder).toBeNull();
-    expect(result.recurringSummary).toEqual({ activeCount: 2, nextDateLabel: 'Jul 12' });
+  it('uses the saved next run date in Chicago time, even after a schedule changes', () => {
+    expect(buildRecurringSummary(2, '2026-07-13T02:00:00Z')).toEqual({ activeCount: 2, nextDateLabel: 'Jul 12' });
+    expect(buildRecurringSummary(1, null)).toEqual({ activeCount: 1, nextDateLabel: null });
   });
 });

@@ -17,6 +17,18 @@ describe('complete query pagination', () => {
     expect(fetchPage.mock.calls.map(([from]) => from)).toEqual([0, 400, 800, 1200, 1205]);
   });
 
+  it('skips the extra empty request only with an exact total, even for capped pages', async () => {
+    const rows = [1, 2, 3];
+    const read = vi.fn(async (from: number) => ({
+      data: rows.slice(from, from + 2), count: rows.length, error: null,
+    }));
+    expect(await fetchAllPages(read, { exactCount: true })).toEqual({ data: rows, error: null });
+    expect(read).toHaveBeenCalledTimes(2);
+    read.mockClear();
+    await fetchAllPages(read);
+    expect(read).toHaveBeenCalledTimes(3);
+  });
+
   it('discards already loaded rows when a later page fails', async () => {
     const error = { message: 'Connection lost' };
     expect(await fetchAllPages((from) => Promise.resolve(from === 0

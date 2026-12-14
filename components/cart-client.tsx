@@ -1,6 +1,10 @@
 'use client';
 
+import { ProductThumbnail } from '@/components/product-thumbnail';
 import Link from 'next/link';
+import { Minus, Plus, Trash2 } from 'lucide-react';
+import { usd } from '@/lib/utils';
+import { productCategoryLabel } from '@/lib/product-categories';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import StatusToast from '@/components/status-toast';
@@ -214,6 +218,7 @@ export function CatalogQuantityControl({
           disabled={quantityLimit === 0}
           onClick={() => updateQuantity(1)}
         >
+          {quantityLimit > 0 ? <Plus size={18} aria-hidden="true" /> : null}
           {quantityLimit === 0 ? 'Fully allocated' : 'Add'}
           <span className="sr-only"> {product.name} to order</span>
         </button>
@@ -224,27 +229,11 @@ export function CatalogQuantityControl({
   return (
     <div className={compact ? 'catalog-row-control' : 'catalog-card-actions'}>
       <span className="sr-only" aria-live="polite">{announcement}</span>
-      <div className="quantity-stepper" aria-label={`${product.name} quantity in order`}>
-        <button
-          aria-label={`Decrease ${product.name} quantity`}
-          className="quantity-stepper-button"
-          type="button"
-          onClick={() => updateQuantity(qty - 1)}
-        >
-          <span aria-hidden="true">−</span>
-        </button>
-        <span className="quantity-stepper-value" aria-live="polite">{qty}</span>
-        <button
-          aria-label={`Increase ${product.name} quantity`}
-          className="quantity-stepper-button is-positive"
-          type="button"
-          disabled={qty >= quantityLimit}
-          onClick={() => updateQuantity(qty + 1)}
-        >
-          <span aria-hidden="true">+</span>
-        </button>
-      </div>
-      <span className="catalog-in-cart-label">In order: {qty}</span>
+      <QuantityStepper
+        item={{ ...product, qty }}
+        quantityLimit={quantityLimit}
+        onChange={updateQuantity}
+      />
     </div>
   );
 }
@@ -377,13 +366,13 @@ export function ReorderButton({
   );
 }
 
-function CartQuantityInput({
+function QuantityStepper({
   item,
-  onCommit,
+  onChange,
   quantityLimit,
 }: {
   item: Item;
-  onCommit: (item: Item, quantity: number) => void;
+  onChange: (quantity: number) => void;
   quantityLimit: number;
 }) {
   const [draftQuantity, setDraftQuantity] = useState(String(item.qty));
@@ -406,35 +395,58 @@ function CartQuantityInput({
 
     const nextQuantity = Math.min(quantityLimit, Math.max(1, Math.trunc(parsedQuantity)));
     setDraftQuantity(String(nextQuantity));
-    if (nextQuantity !== item.qty) onCommit(item, nextQuantity);
+    if (nextQuantity !== item.qty) onChange(nextQuantity);
   };
 
   return (
-    <input
-      id={`cart-qty-${item.product_id}`}
-      className="quantity-stepper-input"
-      inputMode="numeric"
-      max={quantityLimit}
-      min={1}
-      step={1}
-      type="number"
-      value={draftQuantity}
-      onBlur={commitDraft}
-      onChange={(event) => setDraftQuantity(event.target.value)}
-      onKeyDown={(event) => {
-        if (event.key === 'Enter') event.currentTarget.blur();
-        if (event.key === 'Escape') {
-          cancelCommitRef.current = true;
-          setDraftQuantity(String(item.qty));
-          event.currentTarget.blur();
-        }
-      }}
-    />
+    <div className="quantity-stepper" role="group" aria-label={`${item.name} quantity in order`}>
+      <button
+        aria-label={`Decrease ${item.name} quantity`}
+        className="quantity-stepper-button"
+        type="button"
+        onClick={() => onChange(item.qty - 1)}
+      >
+        <Minus size={18} aria-hidden="true" />
+      </button>
+      <input
+        aria-label={`Quantity for ${item.name}`}
+        className="quantity-stepper-input"
+        inputMode="numeric"
+        max={quantityLimit}
+        min={1}
+        step={1}
+        type="number"
+        value={draftQuantity}
+        onFocus={(event) => event.currentTarget.select()}
+        onBlur={commitDraft}
+        onChange={(event) => setDraftQuantity(event.target.value)}
+        onKeyDown={(event) => {
+          // Enter commits the edit. Only the explicit Place order action submits checkout.
+          if (event.key === 'Enter' || event.key === 'Escape') {
+            event.preventDefault();
+            if (event.key === 'Escape') {
+              cancelCommitRef.current = true;
+              setDraftQuantity(String(item.qty));
+            }
+            event.currentTarget.blur();
+          }
+        }}
+      />
+      <button
+        aria-label={`Increase ${item.name} quantity`}
+        className="quantity-stepper-button is-positive"
+        type="button"
+        disabled={item.qty >= quantityLimit}
+        onClick={() => onChange(item.qty + 1)}
+      >
+        <Plus size={18} aria-hidden="true" />
+      </button>
+    </div>
   );
 }
 
 export function CartTable({ storageKey, products = [] }: { storageKey: string; products?: CartProductSnapshot[] }) {
-  const { clear, itemCount, items, setQuantity, subtotalCents } = useCart(storageKey, products);
+  const { clear, itemCount, items, setQuantity } = useCart(storageKey, products);
   const [clearedItems, setClearedItems] = useState<Item[] | null>(null);
   const [announcement, setAnnouncement] = useState('');
   const productMap = useMemo(() => new Map(products.map((product) => [product.product_id, product])), [products]);
@@ -477,103 +489,45 @@ export function CartTable({ storageKey, products = [] }: { storageKey: string; p
       {!items.length ? (
         <div className="empty-state text-center">
           <p className="text-lg font-semibold text-slate-950">Your order is empty.</p>
-          <p className="mt-2 text-sm text-slate-500">Add products from Quick Restock to build your next delivery.</p>
+          <p className="mt-2 text-sm text-slate-500">Add products from Restock to build your next delivery.</p>
           <Link href="/portal" className="btn-secondary mt-4 inline-flex">Browse products</Link>
         </div>
       ) : (
         <>
-          <div className="cart-review-heading">
-            <p className="text-sm font-semibold text-slate-700">{itemCount} item{itemCount === 1 ? '' : 's'} in this order</p>
-            <button className="cart-clear-button" type="button" onClick={clearOrder}>Clear order</button>
+          <div className="review-section-heading">
+            <h2>Items <span className="review-count">{itemCount}</span></h2>
+            <button className="portal-text-link" type="button" onClick={clearOrder}>Clear cart</button>
           </div>
-          <div className="cart-review-list">
+          <div className="review-items">
             {items.map((item) => {
-              const product = productMap.get(item.product_id) ?? item;
-              const quantityLimit = cartProductQuantityLimit(product, items, products);
+              const product: CartProductSnapshot = productMap.get(item.product_id) ?? item;
               return (
-              <article key={item.product_id} className="cart-review-row">
-                <div className="min-w-0">
-                  <h2 className="font-semibold text-slate-950">{item.name}</h2>
-                  <p className="mt-1 text-sm text-slate-500">${(item.price_cents / 100).toFixed(2)} each</p>
-                </div>
-                <div className="cart-review-row-actions">
-                  <div className="quantity-stepper" aria-label={`${item.name} quantity`}>
-                    <button
-                      aria-label={`Decrease ${item.name} quantity`}
-                      className="quantity-stepper-button"
-                      type="button"
-                      onClick={() => updateQuantity(item, item.qty - 1)}
-                    >
-                      <span aria-hidden="true">−</span>
-                    </button>
-                    <label className="sr-only" htmlFor={`cart-qty-${item.product_id}`}>Quantity for {item.name}</label>
-                    <CartQuantityInput item={item} onCommit={updateQuantity} quantityLimit={quantityLimit} />
-                    <button
-                      aria-label={`Increase ${item.name} quantity`}
-                      className="quantity-stepper-button is-positive"
-                      type="button"
-                      disabled={item.qty >= quantityLimit}
-                      onClick={() => updateQuantity(item, Math.min(9999, item.qty + 1))}
-                    >
-                      <span aria-hidden="true">+</span>
-                    </button>
+                <article key={item.product_id} className="cart-review-row">
+                  <ProductThumbnail className="guide-photo" src={product.image_url} name={item.name} category={product.category} width={88} height={88} sizes="(max-width: 640px) 52px, 88px" />
+                  <div className="review-item-copy">
+                    <h3>{item.name}</h3>
+                    {product.category ? <p>{productCategoryLabel(product.category)}</p> : null}
+                    <p>{usd(item.price_cents)} each</p>
                   </div>
-                  <button className="cart-remove-button" type="button" onClick={() => updateQuantity(item, 0)}>Remove</button>
-                </div>
-              </article>
+                  <QuantityStepper
+                    item={item}
+                    quantityLimit={cartProductQuantityLimit(product, items, products)}
+                    onChange={(quantity) => updateQuantity(item, quantity)}
+                  />
+                  <strong className="review-line-total">{usd(item.qty * item.price_cents)}</strong>
+                  <button className="review-remove" type="button" aria-label={`Remove ${item.name}`} onClick={() => updateQuantity(item, 0)}>
+                    <Trash2 size={19} aria-hidden="true" />
+                  </button>
+                </article>
               );
             })}
           </div>
           {cartCustomerStockGroups(items, products).map(({ balance, quantity, productName }) => (
             <CustomerStockSummary key={balance.allocation_id} balance={balance} productName={productName} requestedQuantity={quantity} />
           ))}
-          <div className="cart-summary-bar">
-            <div>
-              <p className="text-sm uppercase tracking-[0.18em] text-slate-500">Subtotal</p>
-              <p className="mt-1 text-2xl font-semibold text-slate-950">${(subtotalCents / 100).toFixed(2)}</p>
-            </div>
-            <Link href="/portal/checkout" className="btn-primary inline-flex">Continue to checkout</Link>
-          </div>
         </>
       )}
     </div>
-  );
-}
-
-export function CheckoutCartSummary({ storageKey }: { storageKey: string }) {
-  const { itemCount, items, subtotalCents } = useCart(storageKey);
-
-  return (
-    <section className="checkout-section" aria-labelledby="checkout-order-heading">
-      <div className="checkout-section-heading">
-        <div>
-          <p className="checkout-section-kicker">Order · {itemCount} item{itemCount === 1 ? '' : 's'}</p>
-          <h2 id="checkout-order-heading" className="checkout-section-title">Review your restock</h2>
-        </div>
-        <Link href="/portal/cart" className="checkout-edit-link">Edit</Link>
-      </div>
-      {!items.length ? (
-        <div className="checkout-critical-alert" role="alert">
-          Your order is empty. Return to your cart and add products before placing an order.
-        </div>
-      ) : (
-        <div className="checkout-line-items">
-          {items.map((item) => (
-            <div key={item.product_id} className="checkout-line-item">
-              <div className="min-w-0">
-                <p className="font-medium text-slate-950">{item.name}</p>
-                <p className="mt-0.5 text-sm text-slate-500">{item.qty} × ${(item.price_cents / 100).toFixed(2)}</p>
-              </div>
-              <p className="shrink-0 text-sm font-semibold text-slate-950">${((item.qty * item.price_cents) / 100).toFixed(2)}</p>
-            </div>
-          ))}
-        </div>
-      )}
-      <div className="checkout-section-total">
-        <span>Subtotal</span>
-        <strong>${(subtotalCents / 100).toFixed(2)}</strong>
-      </div>
-    </section>
   );
 }
 
@@ -590,7 +544,10 @@ export function ClearCart({ storageKey, submissionId, orderId }: { storageKey: s
         orderId,
         items: readCartItems(storageKey),
       });
-      if (shouldClear) clearCartItems(storageKey, true);
+      if (shouldClear) {
+        clearCartItems(storageKey, true);
+        sessionStorage.removeItem(`${storageKey}:review`);
+      }
     } catch {
       // A receipt must never erase an unrelated draft or break the confirmed order page.
     }

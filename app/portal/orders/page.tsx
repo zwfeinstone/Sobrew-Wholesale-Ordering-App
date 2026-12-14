@@ -1,17 +1,12 @@
 import Link from 'next/link';
-import { ReorderButton } from '@/components/cart-client';
 import { OrderStatusBadge } from '@/components/order-status';
 import { requireUser } from '@/lib/auth';
-import { getCenterCartProducts } from '@/lib/center-cart-products';
 import { cartStorageKeyForUser } from '@/lib/cart';
 import { createClient } from '@/lib/supabase/server';
 import { formatAppDateTime, usd } from '@/lib/utils';
+import { loadReorderCatalog, OrderReorder, SavedOrderLines } from './reorder';
 
 const PAGE_SIZE = 25;
-
-function formatOrderTimestamp(value: string | null) {
-  return formatAppDateTime(value);
-}
 
 export default async function OrdersPage(
   props: {
@@ -21,96 +16,70 @@ export default async function OrdersPage(
   const searchParams = await props.searchParams;
   const { user, profile } = await requireUser();
   const supabase = await createClient();
-  const centerId = profile?.center_id ?? user.id;
+  const centerId = profile.center_id ?? user.id;
   const cartStorageKey = cartStorageKeyForUser(user.id);
   const pageParam = typeof searchParams?.page === 'string' ? Number(searchParams.page) : 1;
   const page = Number.isInteger(pageParam) && pageParam > 0 ? pageParam : 1;
   const from = (page - 1) * PAGE_SIZE;
-  const to = from + PAGE_SIZE;
-
-  const { data: orderRows } = await supabase
+  const { data: orderRows, error } = await supabase
     .from('orders')
-    .select('id,status,subtotal_cents,created_at')
+    .select('id,status,subtotal_cents,created_at,order_items(product_id,product_name_snapshot,qty)')
     .eq('center_id', centerId)
     .order('created_at', { ascending: false })
-    .range(from, to);
+    .order('id', { ascending: false })
+    .range(from, from + PAGE_SIZE);
 
   const orders = (orderRows ?? []).slice(0, PAGE_SIZE);
   const hasNextPage = (orderRows?.length ?? 0) > PAGE_SIZE;
-
-  const orderIds = (orders ?? []).map((order) => order.id);
-  const [{ data: items }, catalogProducts] = await Promise.all([
-    orderIds.length
-      ? supabase.from('order_items').select('order_id,product_id,product_name_snapshot,qty,unit_price_cents').in('order_id', orderIds)
-      : Promise.resolve({ data: [] as any[] }),
-    orderIds.length ? getCenterCartProducts(supabase, centerId) : Promise.resolve([]),
-  ]);
-  const catalogProductById = new Map((catalogProducts ?? []).map((product) => [product.product_id, product]));
-
-  const lineItemsByOrderId = new Map<string, string[]>();
-  const reorderItemsByOrderId = new Map<string, Array<{ product_id: string; name: string; price_cents: number; qty: number }>>();
-  for (const item of items ?? []) {
-    const catalogProduct = catalogProductById.get(item.product_id);
-    const name = catalogProduct?.name || item.product_name_snapshot || 'Unknown product';
-    const itemLabel = `${name} x ${item.qty}`;
-    const existingItems = lineItemsByOrderId.get(item.order_id) ?? [];
-    existingItems.push(itemLabel);
-    lineItemsByOrderId.set(item.order_id, existingItems);
-
-    const reorderItems = reorderItemsByOrderId.get(item.order_id) ?? [];
-    if (catalogProduct) {
-      reorderItems.push({
-        product_id: item.product_id,
-        name: catalogProduct.name,
-        price_cents: catalogProduct.price_cents,
-        qty: item.qty,
-      });
-    }
-    reorderItemsByOrderId.set(item.order_id, reorderItems);
-  }
+  // One shared lookup for the whole page, streamed separately from saved receipts.
+  const catalog = orders.length ? loadReorderCatalog(supabase, centerId) : null;
 
   return (
-    <div className="space-y-6">
-      <section className="panel">
-        <span className="eyebrow">Past Orders</span>
-        <h1 className="page-title mt-4">Order history</h1>
-        <p className="page-subtitle mt-3">Track previous purchases, review line items, and quickly reorder when you need to restock.</p>
-      </section>
-      <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <p className="text-sm text-slate-500">Page {page}</p>
-        <div className="flex w-full flex-col gap-3 sm:w-auto sm:flex-row sm:items-center">
-          {page > 1 ? <Link href={`/portal/orders?page=${page - 1}`} className="btn-secondary w-full sm:w-auto">Previous</Link> : null}
-          {hasNextPage ? <Link href={`/portal/orders?page=${page + 1}`} className="btn-secondary w-full sm:w-auto">Next</Link> : null}
-        </div>
-      </div>
-      {!orders.length ? (
+    <div className="portal-order-history space-y-5">
+      <header className="portal-history-heading flex flex-wrap items-center justify-between gap-3">
+        <h1 className="page-title">Order history</h1>
+        {page > 1 || hasNextPage ? (
+          <nav className="flex items-center gap-3 text-sm" aria-label="Order history pages">
+            {page > 1 ? <Link href={`/portal/orders?page=${page - 1}`} className="btn-secondary">Previous</Link> : null}
+            <span>Page {page}</span>
+            {hasNextPage ? <Link href={`/portal/orders?page=${page + 1}`} className="btn-secondary">Next</Link> : null}
+          </nav>
+        ) : null}
+      </header>
+      {error ? (
+        <p role="alert" className="card text-sm text-red-800">
+          We couldn’t load your order history. <Link className="underline" href={`/portal/orders?page=${page}`}>Try again</Link>
+        </p>
+      ) : !orders.length ? (
         <div className="empty-state">
-          <p className="text-lg font-semibold text-slate-950">No orders yet.</p>
-          <p className="mt-2 text-sm text-slate-500">Once you place an order, it will appear here with its status and reorder options.</p>
-          <Link href="/portal" className="btn-secondary mt-4 inline-flex">Browse catalog</Link>
+          <p className="text-lg font-semibold text-slate-950">{page > 1 ? 'No more orders.' : 'No orders yet.'}</p>
+          <Link href={page > 1 ? '/portal/orders' : '/portal'} className="btn-secondary mt-4 inline-flex">
+            {page > 1 ? 'Back to recent orders' : 'Browse products'}
+          </Link>
         </div>
-      ) : null}
-      {orders?.map((order) => (
-        <div key={order.id} className="card transition-all duration-200 hover:-translate-y-0.5 hover:bg-white/95">
-          <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-            <Link href={`/portal/orders/${order.id}`} className="block flex-1 min-w-0">
-              <h2 className="break-words text-lg font-semibold text-slate-950">Order from {formatOrderTimestamp(order.created_at)}</h2>
-              <p className="mt-2 line-clamp-2 text-sm text-slate-500">{(lineItemsByOrderId.get(order.id) ?? ['Unknown product']).join(', ')}</p>
-            </Link>
-            <div className="flex w-full flex-col gap-3 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center sm:justify-end">
-              <OrderStatusBadge status={order.status} />
-              <span className="text-lg font-semibold text-slate-950">{usd(order.subtotal_cents)}</span>
-              <ReorderButton
-                products={catalogProducts}
-                items={reorderItemsByOrderId.get(order.id) ?? []}
-                storageKey={cartStorageKey}
-                label="Reorder & review"
-                className="btn-primary w-full px-4 py-2.5 sm:w-auto"
-              />
-            </div>
-          </div>
-        </div>
-      ))}
+      ) : (
+        <section className="portal-history-list divide-y divide-slate-200" aria-label="Past orders">
+          {orders.map((order) => (
+            <article key={order.id} className="portal-history-row flex flex-col gap-3 py-4 md:flex-row md:items-center md:justify-between">
+              <Link href={`/portal/orders/${order.id}`} className="block min-w-0 flex-1">
+                <h2 className="text-base font-semibold text-slate-950">
+                  {formatAppDateTime(order.created_at)} <span className="text-sm font-normal text-slate-600">#{order.id.slice(0, 8)}</span>
+                </h2>
+                <p className="mt-1 line-clamp-2 text-sm text-slate-600">
+                  <SavedOrderLines lines={order.order_items} catalog={catalog} />
+                </p>
+              </Link>
+              <div className="flex flex-wrap items-center justify-between gap-3 md:justify-end">
+                <OrderStatusBadge status={order.status} />
+                <span className="text-base font-semibold tabular-nums text-slate-950">{usd(order.subtotal_cents)}</span>
+                {catalog ? (
+                  <OrderReorder catalog={catalog} lines={order.order_items} storageKey={cartStorageKey} className="btn-secondary w-full sm:w-auto" />
+                ) : null}
+              </div>
+            </article>
+          ))}
+        </section>
+      )}
     </div>
   );
 }

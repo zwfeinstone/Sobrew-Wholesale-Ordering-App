@@ -38,6 +38,8 @@ export async function buildCenterCatalogBrowserFixture() {
         import CenterCatalogEditor from '@/components/center-catalog-editor';
         import '@/app/globals.css';
         import '@/app/workspace.css';
+        import '@/app/brand.css';
+        import '@/app/staff.css';
         window.centerCatalogFixture = { submissions: [] };
         async function capturePricing(form) {
           window.centerCatalogFixture.submissions.push(Array.from(form.entries(), ([name, value]) => [name, String(value)]));

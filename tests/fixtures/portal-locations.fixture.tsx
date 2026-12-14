@@ -3,6 +3,9 @@ import { createRoot } from 'react-dom/client';
 import PortalLocationForm from '@/components/portal-location-form';
 import { parsePortalLocationForm, type PortalLocationFields, type PortalLocationFormState } from '@/lib/portal-locations';
 import '@/app/globals.css';
+import '@/app/workspace.css';
+import '@/app/brand.css';
+import '@/app/portal-design.css';
 
 type FixtureLocation = PortalLocationFields & { id: string };
 type FixtureMode = 'success' | 'error' | 'deferred';

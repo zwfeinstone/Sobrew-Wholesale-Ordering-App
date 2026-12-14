@@ -1,11 +1,12 @@
 import { createElement, type ReactNode } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
+import { renderToReadableStream, renderToStaticMarkup } from 'react-dom/server';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { ownerAccessMap } from '@/lib/admin-permission-definitions';
 
 const state = vi.hoisted(() => ({ pathname: '/admin/orders', table: '' }));
 vi.mock('next/navigation', () => ({ usePathname: () => state.pathname, useRouter: () => ({ replace() {}, refresh() {} }), useSearchParams: () => new URLSearchParams(), redirect: () => { throw new Error('Unexpected redirect'); }, notFound: () => { throw new Error('Unexpected 404'); } }));
+vi.mock('@/components/app-telemetry', () => ({ default: () => null }));
 vi.mock('next/link', () => ({ default: ({ prefetch: _prefetch, ...props }: Record<string, unknown>) => createElement('a',props) }));
 vi.mock('next/image', () => ({ default: ({ fill, priority: _priority, ...props }: Record<string, unknown>) => createElement('img',{ ...props, ...(fill ? { style:{ position:'absolute',inset:0,width:'100%',height:'100%' } } : {}) }) }));
 vi.mock('@/components/admin-realtime-sync', () => ({ AdminRealtimeSync: () => null }));
@@ -28,7 +29,7 @@ class Query {
   is() { return this; } in() { return this; } or() { return this; } order() { return this; } limit() { return this; }
   range(from: number,to: number) { this.from=from;this.to=to;return this; }
   result(single=false) {
-    const tables: Record<string, unknown[]> = { centers:[center], orders, order_items:items, products:[product,{ ...product,id:'product-2',name:'Recovery Roast · 12 oz' },{ ...product,id:'product-3',name:'Cold Brew Concentrate' }], user_products:[{product_id:product.id}], user_product_prices:[{ product_id:product.id,price_cents:3600,allow_zero_price:false }], profiles:[{ id:'member-1',email:'orders@example.com',full_name:'Receiving team',is_active:true }], center_locations:[], order_activity:[{id:'event-1',order_id:order.id,center_id:center.id,action:'received',actor_name:'Receiving team',created_at:order.created_at}], recurring_orders:[] };
+    const tables: Record<string, unknown[]> = { centers:[center], orders:orders.map(entry => ({ ...entry, order_items:items.filter(item => item.order_id === entry.id) })), order_items:items, products:[product,{ ...product,id:'product-2',name:'Recovery Roast · 12 oz' },{ ...product,id:'product-3',name:'Cold Brew Concentrate' }], user_products:[{product_id:product.id}], user_product_prices:[{ product_id:product.id,price_cents:3600,allow_zero_price:false }], profiles:[{ id:'member-1',email:'orders@example.com',full_name:'Receiving team',is_active:true }], center_locations:[], order_activity:[{id:'event-1',order_id:order.id,center_id:center.id,action:'received',actor_name:'Receiving team',created_at:order.created_at}], recurring_orders:[] };
     let data = tables[this.table] ?? [];
     for (const [key,value] of Object.entries(this.filters)) data = data.filter(row => !(key in (row as object)) || (row as Record<string,unknown>)[key] === value);
     return { data:this.head ? null : single ? data[0] ?? null : data.slice(this.from,this.to+1), error:null, count:data.length };
@@ -39,6 +40,42 @@ class Query {
 const database = { from:(table:string) => new Query(table) };
 
 describe('implemented workspace rendering', () => {
+  it('shows a loading screen, then the portal navigation while order details are delayed', async () => {
+    const { default: RootLayout } = await import('@/app/layout');
+    const { default: PortalLayout } = await import('@/app/portal/layout');
+    let openPortal!: () => void;
+    let finishOrder!: () => void;
+    const order = new Promise<string>((resolve) => { finishOrder = () => resolve('Order details ready'); });
+    const portal = new Promise<void>((resolve) => { openPortal = resolve; }).then(() => PortalLayout({ children: order }));
+    const stream = await renderToReadableStream(RootLayout({ children: portal }));
+    const reader = stream.getReader();
+    const decoder = new TextDecoder();
+    async function readUntil(label: string) {
+      let html = '';
+      while (!html.includes(label)) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        html += decoder.decode(value, { stream: true });
+      }
+      return html;
+    }
+    try {
+      const firstPaint = await readUntil('Opening Sobrew…');
+      expect(firstPaint).toContain('Opening Sobrew…');
+      expect(firstPaint).not.toContain('portal-header');
+      openPortal();
+      const shell = await readUntil('Loading your portal…');
+      expect(shell).toContain('Sobrew Ordering');
+      expect(shell).toContain('Loading your portal…');
+      expect(shell).not.toContain('Order details ready');
+      finishOrder();
+      expect(await readUntil('Order details ready')).toContain('Order details ready');
+    } finally {
+      openPortal();
+      finishOrder();
+    }
+  });
+
   it.each([
     ['archive_error', 'Orders could not be archived. Refresh the list and try again.'],
     ['archive_unavailable', 'None of the selected orders are available to archive. Only active processing or shipped orders can be archived.'],
@@ -78,7 +115,7 @@ describe('implemented workspace rendering', () => {
     for (const [name,path,render] of screens) {
       state.pathname=path;
       const content = await render();
-      const body = renderToStaticMarkup(name === 'portal' ? content : createElement(AdminShell,{access:ownerAccessMap(),isOwner:true,newOrders:1,children:content}));
+      const body = renderToStaticMarkup(name === 'portal' ? content : createElement(AdminShell,{access:ownerAccessMap(),isOwner:true,orderBadge:createElement('span',{className:'admin-nav-count'},1),children:content}));
       expect(body).toContain('Lakeview Recovery');
       if (name === 'fulfillment') {
         expect(body.indexOf('Deliver to the receiving entrance')).toBeLessThan(body.indexOf('Mark shipped'));

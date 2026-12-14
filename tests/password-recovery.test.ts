@@ -37,6 +37,7 @@ vi.mock('@/components/pending-submit-button', () => ({
 }));
 
 import { GET as recoverFromEmail } from '@/app/auth/recovery/route';
+import { GET as readDevelopmentState } from '@/app/reset-password/state/route';
 import { requestPasswordReset } from '@/app/forgot-password/actions';
 import { updateRecoveredPassword, verifyRecoveryLink } from '@/app/reset-password/actions';
 import ResetPasswordPage from '@/app/reset-password/page';
@@ -192,7 +193,7 @@ describe('opening a recovery email', () => {
     vi.stubEnv('NODE_ENV', 'production');
     const response = await recoverFromEmail(new NextRequest(`https://app.sobrew.com/auth/recovery?token_hash=${token}&type=recovery&next=https://attacker.example`));
     expect(response.status).toBe(303);
-    expect(response.headers.get('location')).toBe('https://app.sobrew.com/reset-password');
+    expect(response.headers.get('location')).toBe('/reset-password');
     expect(response.headers.get('cache-control')).toContain('no-store');
     expect(response.headers.get('referrer-policy')).toBe('no-referrer');
     expect(response.headers.get('x-robots-tag')).toContain('noindex');
@@ -207,20 +208,32 @@ describe('opening a recovery email', () => {
   it.each([
     '', '?token_hash=not-a-token', '?code=', `?code=${'a'.repeat(2049)}`,
     `?token_hash=${pendingToken}&type=signup`, `?token_hash=${pendingToken}&error=access_denied`,
-    '?token_hash=bad&code=otherwise-valid-code',
+    '?token_hash=bad&code=otherwise-valid-code', `?token_hash=${pendingToken}&code=valid-pkce-code`,
+    `?token_hash=${pendingToken}&token_hash=${pendingToken}`, '?code=first&code=second', '?code=first&type=recovery&type=signup',
   ])('rejects invalid recovery parameters and clears stale recovery state: %s', async (query) => {
     const response = await recoverFromEmail(new NextRequest(`https://app.sobrew.com/auth/recovery${query}`));
     expect(response.status).toBe(303);
-    expect(response.headers.get('location')).toBe('https://app.sobrew.com/reset-password?error=invalid_link');
+    expect(response.headers.get('location')).toBe('/reset-password?error=invalid_link');
     expect(response.cookies.get('sobrew-password-recovery')).toMatchObject({ value: '', path: '/reset-password', maxAge: 0 });
     expect(mocks.verifyOtp).not.toHaveBeenCalled();
     expect(mocks.exchangeCodeForSession).not.toHaveBeenCalled();
   });
 
+  it.each(['http://127.0.0.1:3000', 'http://localhost:3000', 'http://[::1]:3000', 'https://app.sobrew.com'])(
+    'keeps the callback on the original cookie origin %s', async (origin) => {
+      const request = new NextRequest(`${origin}/auth/recovery?token_hash=${pendingToken}`, {
+        headers: { 'x-forwarded-host': 'untrusted.example' },
+      });
+      const response = await recoverFromEmail(request);
+      expect(response.status).toBe(303);
+      expect(new URL(response.headers.get('location')!, origin).href).toBe(origin + '/reset-password');
+    },
+  );
+
   it('stages a default PKCE email without exchanging or consuming it on GET', async () => {
     const response = await recoverFromEmail(new NextRequest('https://app.sobrew.com/auth/recovery?code=valid-pkce-code&next=https://attacker.example'));
     expect(mocks.exchangeCodeForSession).not.toHaveBeenCalled();
-    expect(response.headers.get('location')).toBe('https://app.sobrew.com/reset-password');
+    expect(response.headers.get('location')).toBe('/reset-password');
     expect(response.cookies.get(RECOVERY_COOKIE)).toMatchObject({ path: '/reset-password', httpOnly: true, sameSite: 'lax', maxAge: 3600 });
     const value = response.cookies.get(RECOVERY_COOKIE)?.value;
     expect(value).toBeTruthy();
@@ -519,6 +532,45 @@ describe('setting the recovered password', () => {
     await expect(updateRecoveredPassword(passwordForm(sensitivePassword, sensitivePassword, flowId))).rejects.toThrow('REDIRECT:/login?success=password_reset');
     expect(mocks.updateUser).toHaveBeenCalledExactlyOnceWith({ password: sensitivePassword });
     expect(cookieValues.has(RECOVERY_SESSION_COOKIE)).toBe(false);
+  });
+});
+
+describe('local recovery view', () => {
+  it('has no state endpoint in a production build', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    pendingCookie();
+    const response = await readDevelopmentState();
+    expect(response.status).toBe(404);
+    expect(await response.text()).toBe('');
+    expect(mocks.cookieGet).not.toHaveBeenCalled();
+  });
+
+  it('only returns the fields used by the form and prevents caching', async () => {
+    vi.stubEnv('NODE_ENV', 'development');
+    pendingCookie();
+    const pending = await readDevelopmentState();
+    expect(pending.headers.get('cache-control')).toContain('private, no-store');
+    expect(pending.headers.get('referrer-policy')).toBe('no-referrer');
+    const view = await pending.json();
+    expect(view).toEqual({ status: 'pending', flowId: expect.stringMatching(/^[a-f0-9]{64}$/) });
+    expect(view.flowId).not.toBe(pendingToken);
+    expect(mocks.verifyOtp).not.toHaveBeenCalled();
+    const flowId = await establishRecovery();
+    const ready = await readDevelopmentState();
+    expect(await ready.json()).toEqual({ status: 'ready', flowId, email: recoveryUser.email });
+    mocks.getUser.mockRejectedValue(new Error('Temporary outage'));
+    expect(await (await readDevelopmentState()).json()).toEqual({ status: 'unavailable' });
+    cookieValues.clear();
+    expect(await (await readDevelopmentState()).json()).toEqual({ status: 'invalid' });
+  });
+
+  it('does not read cookies or Auth in the development component tree', async () => {
+    vi.stubEnv('NODE_ENV', 'development');
+    pendingCookie();
+    const page = await ResetPasswordPage({ searchParams: Promise.resolve({}) });
+    expect(renderToStaticMarkup(page)).toContain('Checking your reset link');
+    expect(mocks.cookieGet).not.toHaveBeenCalled();
+    expect(mocks.withRecoveryClient).not.toHaveBeenCalled();
   });
 });
 

@@ -1,13 +1,17 @@
 import { createRoot } from 'react-dom/client';
 import CheckoutForm from '@/components/checkout-form';
 import OrderConfirmation from '@/components/order-confirmation';
-import { CartCatalogSync, CartTable, ClearCart, readCartItems, saveCartItems } from '@/components/cart-client';
+import { ClearCart, readCartItems, saveCartItems } from '@/components/cart-client';
 import { PortalRestockWorkspace } from '@/components/portal-restock-workspace';
 import { OrderStatusBadge, OrderStatusTimeline } from '@/components/order-status';
 import { OrderNotes } from '@/components/order-notes';
 import { readCheckoutSubmission, resolveCheckoutSubmission } from '@/lib/checkout-submission';
 import type { CartItem, CartProductSnapshot } from '@/lib/cart';
+import { PortalMobileNav } from '@/components/portal-mobile-nav';
 import '@/app/globals.css';
+import '@/app/workspace.css';
+import '@/app/brand.css';
+import '@/app/portal-design.css';
 
 declare global {
   interface Window {
@@ -33,7 +37,16 @@ const heldStock = query.get('held_stock') === '1' || sharedStock;
 const product: CartProductSnapshot = { product_id: '22222222-2222-4222-8222-222222222222', name: sharedStock ? 'Custom 8-ounce bags - Ground' : heldStock ? 'Custom 8-ounce bags' : 'Meeting Coffee Medium Roast Ground - 5 lb', price_cents: heldStock ? 0 : 4000 };
 if (heldStock) product.customer_stock = { allocation_id: 'batch', product_id: product.product_id, initial_quantity: 1000, available_quantity: Number(query.get('available') ?? (sharedStock ? 1000 : 900)), reserved_quantity: sharedStock ? 0 : 100, on_hand_quantity: 1000, shared_product_count: sharedStock ? 2 : 1 };
 const wholeProduct: CartProductSnapshot = { ...product, product_id: '44444444-4444-4444-8444-444444444444', name: 'Custom 8-ounce bags - Whole Bean', customer_stock: product.customer_stock ? { ...product.customer_stock, product_id: '44444444-4444-4444-8444-444444444444' } : undefined };
-const products = sharedStock ? [product, wholeProduct] : [product];
+const regularCatalog = [
+  { product_id: 'broad', name: 'Broad Highway', description: 'Medium roast · 5 lb', price_cents: 4200 },
+  { product_id: 'curious', name: 'Curious Phenomenon', description: 'Dark roast · 5 lb', price_cents: 4800 },
+  { product_id: 'fourth', name: 'Fourth Dimension', description: 'Medium roast · 5 lb', price_cents: 4400 },
+  { product_id: 'mental', name: 'Mental Twist', description: 'Light roast · 5 lb', price_cents: 4600 },
+].map(row => ({ ...row, category: 'whole_bean', image_url: null }));
+const regularOrder = [{ ...regularCatalog[0], qty: 2 }, { ...regularCatalog[1], qty: 1 }];
+const fromGuide = !heldStock && (location.pathname === '/portal' || localStorage.getItem('regular-fixture') === '1');
+if (fromGuide) localStorage.setItem('regular-fixture', '1');
+const products = fromGuide ? regularCatalog : sharedStock ? [product, wholeProduct] : [product];
 const items = sharedStock ? [{ ...product, qty: 100 }, { ...wholeProduct, qty: 50 }] : [{ ...product, qty: 4 }];
 const shipping = {
   shipping_name: 'Augustine Recovery',
@@ -48,7 +61,7 @@ const recurringStatus = query.get('recurring') === 'error' ? 'error' : query.get
 
 // Seed once so reloading a completed receipt never manufactures a fresh cart.
 if (!localStorage.getItem('checkout-fixture-initialized')) {
-  saveCartItems(cartStorageKey, items);
+  saveCartItems(cartStorageKey, fromGuide ? regularOrder : items);
   saveCartItems(otherCartStorageKey, [{ ...product, qty: 2 }]);
   localStorage.setItem('checkout-fixture-initialized', '1');
 }
@@ -87,28 +100,41 @@ document.addEventListener('submit', (event) => {
 
 createRoot(document.getElementById('fixture-root')!).render(
   <div className="portal-shell">
-    <header className="portal-header border-b px-3 py-2 sm:px-4 sm:py-4">
-      <div className="mx-auto flex max-w-6xl items-center justify-between gap-3">
-        <div><span className="eyebrow portal-header-eyebrow">Wholesale Portal</span><p className="portal-brand-title text-base font-semibold sm:text-xl">Sobrew Ordering</p></div>
-        <span className="text-sm font-medium">Augustine Recovery</span>
+    <header className="portal-header">
+      <div className="portal-header-inner">
+        <a href="/portal" className="portal-wordmark" aria-label="Sobrew Ordering · Restock">
+          <img src="/sobrew-logo.png" alt="" width={64} height={64} />
+          <span>Sobrew<small>Wholesale</small></span>
+        </a>
+        <PortalMobileNav storageKey={cartStorageKey} accountName={shipping.shipping_name} isAdmin={false}>
+          <button type="button">Log out</button>
+        </PortalMobileNav>
       </div>
     </header>
-    <main className="portal-main mx-auto px-3 pb-32 pt-5 sm:px-4 md:px-6 md:py-8">
+    <main className="portal-main">
       {isConfirmation ? (
         <div className="space-y-6">
           <ClearCart storageKey={cartStorageKey} submissionId={query.get('submission_id')} orderId={orderId} />
-          <OrderConfirmation orderId={orderId} createdAt="2026-09-30T15:59:00Z" subtotalCents={16000} itemCount={4} recurringStatus={recurringStatus} shipping={shipping} />
-          <section className="card">
+          <OrderConfirmation orderId={orderId} createdAt={fromGuide ? "2026-12-14T16:00:00Z" : "2026-09-30T15:59:00Z"} subtotalCents={fromGuide ? 13200 : 16000} itemCount={fromGuide ? 3 : 4} recurringStatus={recurringStatus} shipping={shipping} />
+          <section id="order-summary" className="card">
             <div className="flex items-center justify-between gap-3"><h2 className="text-xl font-semibold text-slate-950">Order summary</h2><OrderStatusBadge status="New" /></div>
             <div className="mt-6"><OrderStatusTimeline status="New" /></div>
           </section>
-          <OrderNotes notes="Deliver to the receiving entrance." />
-          <div className="card flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between"><span>{product.name} × 4</span><strong>$160.00</strong></div>
+          <OrderNotes notes={fromGuide ? 'Use the side entrance.' : 'Deliver to the receiving entrance.'} />
+          <div className="card space-y-3">
+            {(fromGuide ? regularOrder : items).map(item =>
+              <div key={item.product_id} className="flex flex-col gap-2 border-b border-slate-100 pb-3 last:border-b-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between">
+                <span>{item.name} × {item.qty}</span><strong>${(item.price_cents * item.qty / 100).toFixed(2)}</strong>
+              </div>
+            )}
+          </div>
         </div>
+      ) : fromGuide && location.pathname === '/portal' ? (
+        <PortalRestockWorkspace cartStorageKey={cartStorageKey} centerName={shipping.shipping_name} products={regularCatalog}
+          recentOrder={{ createdAtLabel: 'Dec 7', itemCount: 3, items: regularOrder, historicalSubtotalLabel: '$132.00', reorderSubtotalLabel: '$132.00', reorderTotalChanged: false, unavailableItemCount: 0 }}
+          recurringSummary={{ activeCount: 1, nextDateLabel: 'Dec 21' }} />
       ) : heldStock && location.pathname === '/portal' ? (
         <PortalRestockWorkspace cartStorageKey={cartStorageKey} centerName="Momentum Recovery" products={products.map((entry) => ({ ...entry, category: 'ground', description: sharedStock ? 'Medium roast · your shared purchased batch' : 'Ground medium roast · your purchased batch', image_url: null }))} recentOrder={null} recurringSummary={{ activeCount: 0, nextDateLabel: null }} />
-      ) : heldStock && location.pathname === '/portal/cart' ? (
-        <><h1>Review your order</h1><CartCatalogSync products={products} storageKey={cartStorageKey} /><CartTable products={products} storageKey={cartStorageKey} /></>
       ) : (
         <CheckoutForm
           actionUrl="/portal/checkout/submit"

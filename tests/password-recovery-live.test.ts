@@ -181,7 +181,7 @@ describe.skipIf(!RUN_LIVE)('password recovery application/provider integration',
     async function openLink(token: string) {
       browser.path = '/auth/recovery';
       const response = await GET(new NextRequest(`https://app.sobrew.com/auth/recovery?token_hash=${encodeURIComponent(token)}&type=recovery`));
-      check(response.status === 303 && response.headers.get('location') === 'https://app.sobrew.com/reset-password',
+      check(response.status === 303 && response.headers.get('location') === '/reset-password',
         'Recovery callback did not redirect to the clean reset URL.');
       response.cookies.getAll().forEach(({ name, value, ...options }) => browser.set(name, value, options));
       browser.path = '/reset-password';

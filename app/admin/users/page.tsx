@@ -1,6 +1,9 @@
+import { AdminNavigationRetry } from '@/components/admin-navigation';
+import { CustomerDirectory } from '@/components/customer-directory';
 import Link from 'next/link';
 import { adminCanEdit, requireAdminSectionView } from '@/lib/admin-permissions';
 import { createClient } from '@/lib/supabase/server';
+import { fetchAllPages } from '@/lib/supabase/pagination';
 
 type CenterRow = {
   id: string;
@@ -84,18 +87,17 @@ export default async function UsersPage() {
   const supabase = await createClient();
   const canEditCenters = adminCanEdit(currentAccess.access, 'centers');
 
-  const centersQuery = supabase.from('centers').select('id,name,is_active,created_at').order('name', { ascending: true });
-  const centerMembersQuery = supabase.from('profiles').select('center_id,is_active,last_seen_at').eq('is_admin', false).not('center_id', 'is', null);
-
-  const [{ data: centers }, { data: centerMembers }] = await Promise.all([
-    centersQuery,
-    centerMembersQuery,
+  const [{ data: centers, error: centersError }, { data: centerMembers, error: membersError }] = await Promise.all([
+    fetchAllPages<CenterRow>((from, to) => supabase.from('centers').select('id,name,is_active,created_at', { count: 'exact' })
+      .order('name').order('id').range(from, to), { exactCount: true }),
+    fetchAllPages<CenterMemberRow>((from, to) => supabase.from('profiles').select('center_id,is_active,last_seen_at', { count: 'exact' })
+      .eq('is_admin', false).not('center_id', 'is', null).order('id').range(from, to), { exactCount: true }),
   ]);
 
   const memberCountsByCenterId = new Map<string, number>();
   const activeMemberCountsByCenterId = new Map<string, number>();
   const lastActivityByCenterId = new Map<string, string>();
-  for (const member of (centerMembers ?? []) as CenterMemberRow[]) {
+  for (const member of centerMembers) {
     if (!member.center_id) continue;
     memberCountsByCenterId.set(member.center_id, (memberCountsByCenterId.get(member.center_id) ?? 0) + 1);
     if (member.is_active) {
@@ -104,38 +106,31 @@ export default async function UsersPage() {
     rememberLatest(lastActivityByCenterId, member.center_id, member.last_seen_at);
   }
 
-  const groupedCenters = groupCentersByStartingLetter((centers ?? []) as CenterRow[]);
+  if (centersError || membersError) {
+    return <section className="card" role="alert"><h1 className="page-title">Customers unavailable</h1>
+      <p className="page-subtitle">Customer and login information could not be loaded together.</p>
+      <AdminNavigationRetry /></section>;
+  }
+  const groups = groupCentersByStartingLetter(centers).map(group => ({
+    letter: group.letter,
+    centers: group.centers.map(center => ({
+      id: center.id,
+      name: centerDisplayName(center),
+      active: Boolean(center.is_active),
+      activeLogins: activeMemberCountsByCenterId.get(center.id) ?? 0,
+      totalLogins: memberCountsByCenterId.get(center.id) ?? 0,
+      lastActivity: formatCentralDateTime(lastActivityByCenterId.get(center.id), 'No portal activity yet'),
+    })),
+  }));
 
-  return (
-    <div className="space-y-8">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <span className="eyebrow">Center Admin</span>
-          <h1 className="page-title mt-4">Centers</h1>
-          <p className="page-subtitle mt-3">Create centers, add or remove login access, and keep product pricing tied to the center instead of a single employee account.</p>
-        </div>
-        {canEditCenters ? <Link href="/admin/users/new" className="btn-primary w-full sm:w-auto">Add Center</Link> : null}
+  return <div>
+    <header className="workspace-page-heading">
+      <div>
+        <h1 className="page-title">Customers</h1>
+        <p className="page-subtitle">Choose a center to manage logins, delivery locations and pricing.</p>
       </div>
-
-      <section className="space-y-4">
-        {!centers?.length ? <div className="card text-sm text-slate-600">No centers yet.</div> : null}
-        {groupedCenters.map((group) => (
-          <div key={group.letter} className="space-y-3">
-            <h2 className="border-b border-slate-200 pb-2 text-sm font-semibold uppercase tracking-[0.18em] text-slate-500">{group.letter}</h2>
-            {group.centers.map((center) => (
-              <Link key={center.id} href={`/admin/users/${center.id}`} className="card block transition-all duration-200 hover:-translate-y-0.5 hover:bg-white/95">
-                <p className="text-lg font-semibold text-slate-950">{centerDisplayName(center)}</p>
-                <p className="mt-2 text-sm text-slate-500">
-                  {center.is_active ? 'Active center' : 'Inactive center'} - {activeMemberCountsByCenterId.get(center.id) ?? 0} active login(s) - {memberCountsByCenterId.get(center.id) ?? 0} total login(s)
-                </p>
-                <p className="mt-2 text-sm text-slate-500">
-                  Last portal activity: {formatCentralDateTime(lastActivityByCenterId.get(center.id), 'No portal activity yet')}
-                </p>
-              </Link>
-            ))}
-          </div>
-        ))}
-      </section>
-    </div>
-  );
+      {canEditCenters && <Link href="/admin/users/new" className="btn-primary">Add customer</Link>}
+    </header>
+    <CustomerDirectory groups={groups} />
+  </div>;
 }

@@ -22,6 +22,7 @@ export default function PendingSubmitButton({
 
   return (
     <button
+      aria-busy={pending || undefined}
       {...props}
       className={className}
       disabled={isDisabled}
