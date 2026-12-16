@@ -1,11 +1,11 @@
-import { Suspense } from 'react';
+import { Suspense, use } from 'react';
 import { UserWizard } from '@/components/user-wizard';
 import { adminCanEdit, requireAdminSectionView } from '@/lib/admin-permissions';
 import { createClient } from '@/lib/supabase/server';
 
 const CATALOG_TIMEOUT_MS = 6_000;
 
-async function CustomerWizardWithCatalog() {
+async function loadCustomerWizard() {
   try {
     const supabase = await createClient();
     const { data, error } = await supabase.from('products')
@@ -32,6 +32,10 @@ async function CustomerWizardWithCatalog() {
   );
 }
 
+function CustomerWizardWithCatalog({ wizard }: { wizard: ReturnType<typeof loadCustomerWizard> }) {
+  return use(wizard);
+}
+
 export default async function NewUserWizardPage(
   props: {
     searchParams?: Promise<Record<string, string | string[] | undefined>>;
@@ -40,6 +44,7 @@ export default async function NewUserWizardPage(
   const searchParams = await props.searchParams;
   const current = await requireAdminSectionView('centers');
   const canEdit = adminCanEdit(current.access, 'centers');
+  const wizard = canEdit ? loadCustomerWizard() : null;
   const error = typeof searchParams?.error === 'string' ? searchParams.error : '';
 
   return (
@@ -69,9 +74,9 @@ export default async function NewUserWizardPage(
             : 'Could not create the center right now. Check the login email and try again.'}
         </div>
       ) : null}
-      {canEdit ? (
+      {wizard ? (
         <Suspense fallback={<p className="card text-sm text-slate-600" role="status">Loading the product catalog…</p>}>
-          <CustomerWizardWithCatalog />
+          <CustomerWizardWithCatalog wizard={wizard} />
         </Suspense>
       ) : null}
     </div>
