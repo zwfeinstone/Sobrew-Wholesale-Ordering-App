@@ -1,5 +1,6 @@
 import { createRoot } from 'react-dom/client';
 import UsersPage from '@/app/admin/users/page';
+import NewCustomerPage from '@/app/admin/users/new/page';
 import AdminDashboard from '@/app/admin/page';
 import AdminOrdersPage from '@/app/admin/orders/page';
 import AdminOrderDetail from '@/app/admin/orders/[id]/page';
@@ -34,7 +35,9 @@ async function renderFixture() {
       ? await AdminOrdersPage({ searchParams })
       : location.pathname.startsWith('/admin/orders/')
         ? await AdminOrderDetail({ params: Promise.resolve({ id: location.pathname.split('/').at(-1)! }), searchParams })
-        : await UsersPage();
+        : location.pathname === '/admin/users/new'
+          ? await NewCustomerPage({ searchParams })
+          : await UsersPage();
   createRoot(document.getElementById('fixture-root')!).render(
     <AdminShell access={access} isOwner={isOwner} orderBadge={<span className="admin-nav-count">4</span>}>
       {content}

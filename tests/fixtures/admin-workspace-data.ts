@@ -1,7 +1,12 @@
 import { normalizeAccessMap, ownerAccessMap } from '@/lib/admin-permission-definitions';
 
-const isOwner = !new URLSearchParams(location.search).has('readOnly');
-const access = isOwner ? ownerAccessMap() : normalizeAccessMap({ dashboard: { canView: true }, orders: { canView: true }, centers: { canView: true } });
+const role = sessionStorage.getItem('staffFixtureRole');
+const stallCatalog = location.pathname === '/admin/users/new' && sessionStorage.getItem('staffFixtureCatalogStall') === 'true';
+if (stallCatalog) sessionStorage.removeItem('staffFixtureCatalogStall');
+const isOwner = !role && !new URLSearchParams(location.search).has('readOnly');
+const access = isOwner ? ownerAccessMap() : normalizeAccessMap({
+  dashboard: { canView: true }, orders: { canView: true }, centers: { canView: true, canEdit: role === 'sales' },
+});
 export function adminCanEdit(map: typeof access, key: keyof typeof access) { return map[key].canEdit; }
 export async function requireAdminSectionView() {
   return { isOwner, access, user: { id: isOwner ? 'fixture-owner' : 'fixture-reader' } };
@@ -41,6 +46,7 @@ const orders = [
 
 type Row = Record<string, unknown>;
 const tables: Record<string, Row[]> = {
+  products: [{ id: 'fixture-product', name: 'Meeting Coffee', sku: 'MEETING', category: 'coffee', active: true }],
   orders,
   order_items: orders.flatMap(order => order.order_items.map((item, index) => ({
     ...item, id: order.id + '-' + index, order_id: order.id, product_id: 'coffee-' + index,
@@ -70,7 +76,8 @@ class ReadOnlyQuery {
   private limitValue = Infinity;
   private offset = 0;
   private ordering: { key: string; ascending: boolean }[] = [];
-  constructor(table: string) {
+  private signal?: AbortSignal;
+  constructor(private table: string) {
     if (!Object.hasOwn(tables, table)) throw new Error('Unexpected fixture table: ' + table);
     this.rows = [...tables[table]];
   }
@@ -92,7 +99,14 @@ class ReadOnlyQuery {
   order(key: string, { ascending = true } = {}) { this.ordering.push({ key, ascending }); return this; }
   limit(limit: number) { this.limitValue = limit; return this; }
   single() { return Promise.resolve({ data: this.rows[0], error: null }); }
-  then(resolve: (result: { data: Row[]; count: number; error: null }) => void) {
+  abortSignal(signal: AbortSignal) { this.signal = signal; return this; }
+  then(resolve: (result: { data: Row[]; count: number; error: null } | { data: null; error: { code: string } }) => void) {
+    if (this.table === 'products' && stallCatalog) {
+      const fail = () => resolve({ data: null, error: { code: 'fixture-aborted' } });
+      if (this.signal?.aborted) fail();
+      else this.signal?.addEventListener('abort', fail, { once: true });
+      return;
+    }
     for (const { key, ascending } of this.ordering.reverse()) {
       this.rows.sort((a, b) => (ascending ? 1 : -1) * String(a[key]).localeCompare(String(b[key]), 'en', { numeric: true }));
     }
