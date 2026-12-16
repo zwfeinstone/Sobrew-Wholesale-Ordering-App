@@ -1,6 +1,5 @@
 import { AdminNavigationRetry } from '@/components/admin-navigation';
 import { CustomerDirectory } from '@/components/customer-directory';
-import Link from 'next/link';
 import { adminCanEdit, requireAdminSectionView } from '@/lib/admin-permissions';
 import { createClient } from '@/lib/supabase/server';
 import { fetchAllPages } from '@/lib/supabase/pagination';
@@ -129,7 +128,9 @@ export default async function UsersPage() {
         <h1 className="page-title">Customers</h1>
         <p className="page-subtitle">Choose a center to manage logins, delivery locations and pricing.</p>
       </div>
-      {canEditCenters && <Link href="/admin/users/new" className="btn-primary">Add customer</Link>}
+      {/* Use a document navigation for the setup form so it cannot get stuck on a stale streamed workspace transition. */}
+      {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
+      {canEditCenters && <a href="/admin/users/new" className="btn-primary">Add customer</a>}
     </header>
     <CustomerDirectory groups={groups} />
   </div>;

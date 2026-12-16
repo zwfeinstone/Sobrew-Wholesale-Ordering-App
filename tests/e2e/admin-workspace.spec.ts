@@ -141,6 +141,34 @@ test('searches all customer pages, filters inactive accounts and respects read-o
   await expect(page.getByRole('link', { name: 'Add customer' })).toHaveCount(0);
 });
 
+test('a sales rep opens Add customer and can recover if the catalog stalls', async ({ page }) => {
+  await page.addInitScript(() => {
+    if (location.pathname === '/admin/users') {
+      sessionStorage.setItem('staffFixtureRole', 'sales');
+      sessionStorage.setItem('staffFixtureCatalogStall', 'true');
+    }
+  });
+  await openFixture(page, '/admin/users');
+  await expect(page.locator('.admin-shell')).toHaveAttribute('data-admin-can-write', 'false');
+  const request = page.waitForRequest((request) => request.isNavigationRequest() && request.url() === origin + '/admin/users/new');
+  await page.getByRole('link', { name: 'Add customer' }).click();
+  await request;
+  await expect(page.getByRole('heading', { name: 'Create center wizard' })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Loading the product catalog' })).toBeVisible();
+  await expect(page.getByRole('alert')).toContainText('Could not load the product catalog', { timeout: 9_000 });
+  await expect(page.getByRole('link', { name: 'Back to Customers' })).toHaveAttribute('href', '/admin/users');
+  await page.getByRole('link', { name: 'Reload setup form' }).click();
+  await expect(page.getByRole('heading', { name: 'Step 1: Create center + first login' })).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'First login email' })).toBeEditable();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+test('a read-only customer user cannot load the setup form from a direct link', async ({ page }) => {
+  await openFixture(page, '/admin/users/new?readOnly=1');
+  await expect(page.getByRole('alert')).toContainText('You do not have permission to create customers.');
+  await expect(page.getByRole('textbox', { name: 'First login email' })).toHaveCount(0);
+});
+
 test('navigates the staff menu and opens the page finder with Control+K', async ({ page }, testInfo) => {
   await openWorkspace(page);
   const mobile = page.viewportSize()!.width < 768;
