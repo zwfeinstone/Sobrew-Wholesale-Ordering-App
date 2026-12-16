@@ -15,7 +15,10 @@ export async function buildAdminWorkspaceBrowserFixture() {
       }`],
     ['next/navigation', `const router={push(href){location.assign(href)},replace(href){location.replace(href)},refresh(){location.reload()}};
       export function useRouter(){return router}
-      export function usePathname(){return location.pathname}
+      export function usePathname(){
+        // Simulate an old read-only workspace effect still observing during a customer navigation.
+        return new URLSearchParams(location.search).has('staleFromOrders') ? '/admin/orders' : location.pathname;
+      }
       export function useSearchParams(){return new URLSearchParams(location.search)}
       export function redirect(){throw Error('Unexpected redirect')}
       export function notFound(){throw Error('Unknown fixture order')}`],
