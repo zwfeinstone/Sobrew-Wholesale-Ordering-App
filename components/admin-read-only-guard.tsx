@@ -37,7 +37,9 @@ function disableSubmitControls(form: HTMLFormElement, message: string) {
 
 function disableCreateLinks(message: string) {
   let foundReadOnlyLink = false;
-  document.querySelectorAll<HTMLAnchorElement>('main a[href="/admin/users/new"], main a[href="/admin/admins/new"], main a[href="/admin/products/new"]').forEach((link) => {
+  // Customers renders Add customer only after its own server-side edit check.
+  // A stale read-only workspace must not disable that already-authorized link.
+  document.querySelectorAll<HTMLAnchorElement>('main a[href="/admin/admins/new"], main a[href="/admin/products/new"]').forEach((link) => {
     foundReadOnlyLink = true;
     if (link.dataset.adminReadonly === 'true') return;
     link.dataset.adminReadonly = 'true';

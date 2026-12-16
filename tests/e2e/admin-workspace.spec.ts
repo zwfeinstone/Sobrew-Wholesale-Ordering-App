@@ -163,6 +163,15 @@ test('a sales rep opens Add customer and can recover if the catalog stalls', asy
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
 
+test('a stale read-only workspace cannot disable the sales Add customer link', async ({ page }) => {
+  await page.addInitScript(() => sessionStorage.setItem('staffFixtureRole', 'sales'));
+  await openFixture(page, '/admin/users?staleFromOrders=1');
+  const addCustomer = page.getByRole('link', { name: 'Add customer' });
+  await expect(addCustomer).toBeEnabled({ timeout: 2_000 });
+  await addCustomer.click();
+  await expect(page.getByRole('heading', { name: 'Step 1: Create center + first login' })).toBeVisible();
+});
+
 test('a read-only customer user cannot load the setup form from a direct link', async ({ page }) => {
   await openFixture(page, '/admin/users/new?readOnly=1');
   await expect(page.getByRole('alert')).toContainText('You do not have permission to create customers.');
