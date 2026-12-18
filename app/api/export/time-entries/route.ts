@@ -69,6 +69,7 @@ type ExportSalaryPayment = {
 };
 
 type ExportWeeklySalesSpiff = {
+  adjustment_kind: 'sales_spiff' | 'bonus';
   amount_cents: number | string | null;
   notes: string | null;
   paid_at: string | null;
@@ -135,7 +136,7 @@ export async function GET(request: NextRequest) {
   if (adminId) salaryPaymentsQuery = salaryPaymentsQuery.eq('profile_id', adminId);
   let weeklySalesSpiffsQuery = supabaseAdmin
     .from('admin_weekly_sales_spiffs')
-    .select('profile_id,week_start_date,week_end_date,amount_cents,paid_at,notes')
+    .select('profile_id,week_start_date,week_end_date,amount_cents,paid_at,notes,adjustment_kind')
     .lte('week_start_date', toInput ?? '')
     .gte('week_end_date', fromInput ?? '')
     .not('paid_at', 'is', null)
@@ -316,7 +317,7 @@ export async function GET(request: NextRequest) {
       '',
     ]),
     ...paidWeeklySalesSpiffs.map((spiff) => [
-      'sales_spiff_paid',
+      spiff.adjustment_kind === 'bonus' ? 'bonus_paid' : 'sales_spiff_paid',
       adminProfileLabel(adminById.get(spiff.profile_id ?? '')),
       'paid',
       workTypeLabel('sales'),
@@ -333,7 +334,7 @@ export async function GET(request: NextRequest) {
       '',
       '',
       '',
-      'spiff',
+      spiff.adjustment_kind === 'bonus' ? 'bonus' : 'spiff',
       '',
       spiff.week_start_date,
       formatCentralDateTime(spiff.paid_at, ''),

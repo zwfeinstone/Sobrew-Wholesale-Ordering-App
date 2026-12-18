@@ -13,6 +13,7 @@ export type PayrollRunRow = {
   shiftCount: number;
   wagesCents: number;
   spiffCents: number;
+  bonusCents?: number;
   salaryCents: number;
   totalCents: number;
   paid: boolean;
@@ -68,6 +69,7 @@ export default function PayrollRun({ rows, canEdit, loadError, from, to, salaryP
               <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-slate-600">
                 <span>Hourly <strong className="font-medium text-slate-900">{usd(row.wagesCents)}</strong></span>
                 <span>Incentives <strong className="font-medium text-slate-900">{usd(row.spiffCents)}</strong></span>
+                {row.bonusCents ? <span>Bonus <strong className="font-medium text-slate-900">{usd(row.bonusCents)}</strong></span> : null}
                 <span>Salary <strong className="font-medium text-slate-900">{usd(row.salaryCents)}</strong></span>
                 {row.overtimePremiumCents > 0 ? <span className="col-span-2 text-teal-800">Includes {usd(row.overtimePremiumCents)} OT premium</span> : null}
                 {row.heldSpiffCount > 0 ? <span className="col-span-2 text-amber-800">{row.heldSpiffCount} incentive{row.heldSpiffCount === 1 ? '' : 's'} awaiting invoice payment</span> : null}
@@ -106,7 +108,7 @@ export default function PayrollRun({ rows, canEdit, loadError, from, to, salaryP
         </div> : <span className="text-sm text-slate-500">View only</span>}
       </div>
       {loadError ? <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">Some payment data could not be loaded. Refresh payroll before recording payments so no pay is missed.</p> : null}
-      <p className="text-xs leading-5 text-slate-500">Hourly + incentives (including mileage): selected dates, all tags. Salary: {salaryPeriod}. <a href="#commission-details" className="font-medium text-teal-800 underline">Review monthly commissions separately</a>. Deferred lump sums are shown below with their payment-date and bank-match fields.</p>
+      <p className="text-xs leading-5 text-slate-500">Hourly, incentives (including mileage), and one-time bonuses: selected dates, all tags. Salary: {salaryPeriod}. <a href="#commission-details" className="font-medium text-teal-800 underline">Review monthly commissions separately</a>. Deferred lump sums are shown below with their payment-date and bank-match fields.</p>
       <div className="payroll-run-list">
         <div className="payroll-run-columns hidden gap-4 px-3 pb-2 text-xs font-semibold uppercase tracking-wider text-slate-500 lg:grid" aria-hidden="true"><span>Employee / shifts</span><span>Pay breakdown</span><span className="text-right">Amount owed</span><span>Action</span></div>
         {activeRows.map(renderRow)}

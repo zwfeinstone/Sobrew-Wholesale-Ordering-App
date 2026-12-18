@@ -28,6 +28,7 @@ export type PayrollPaymentSnapshot = {
 type Entry = PayrollWageEntry & { updated_at: string };
 type Allocation = { id: string; time_entry_id: string; minutes: number | string | null; wage_cents: number | string | null };
 type Spiff = {
+  adjustment_kind?: 'sales_spiff' | 'bonus';
   id: string; profile_id: string | null; amount_cents: number | string | null; first_order_id: string | null;
   notes: string | null; paid_at: string | null; updated_at: string; week_start_date: string; week_end_date: string;
 };
@@ -74,7 +75,7 @@ async function preparePayment(snapshot: PayrollPaymentSnapshot, start: Date, end
       .or(`clock_in_at.gte.${context.start.toISOString()},clock_out_at.gt.${context.start.toISOString()}`)
       .lt('clock_in_at', context.endExclusive.toISOString()).order('id').range(from, to)),
     fetchAllPages<Spiff>((from, to) => supabase.from('admin_weekly_sales_spiffs')
-      .select('id,profile_id,amount_cents,first_order_id,notes,paid_at,updated_at,week_start_date,week_end_date')
+      .select('id,profile_id,amount_cents,first_order_id,notes,paid_at,updated_at,week_start_date,week_end_date,adjustment_kind')
       .eq('profile_id', snapshot.profileId).is('paid_at', null).lte('week_start_date', formatCentralDateInput(end)).order('id').range(from, to)),
   ]);
   if (entryResult.error || spiffResult.error) fail('payroll_payment_load_error');
@@ -209,7 +210,7 @@ export async function recordReviewedPayrollPayments({ snapshots, startInput, end
           .eq('id', spiff.id).eq('profile_id', snapshot.profileId).is('paid_at', null).eq('updated_at', spiff.updated_at)
           .select('id').maybeSingle();
         if (result.error || !result.data) fail('payroll_payment_error');
-        await audit(snapshot, 'weekly_sales_spiff_marked_paid', { payment_id: spiff.id, paid_at: timestamp }, spiff);
+        await audit(snapshot, spiff.adjustment_kind === 'bonus' ? 'weekly_bonus_marked_paid' : 'weekly_sales_spiff_marked_paid', { payment_id: spiff.id, paid_at: timestamp }, spiff);
       }
       for (const entry of prepared.entries) {
         writeAttempted = true;
