@@ -130,6 +130,7 @@ type QuickBooksInvoiceOrder = QuickBooksOrderBillingSource & {
 
 export type QuickBooksPaidInvoiceReconciliationOrder = QuickBooksOrderBillingSource & {
   archived_at?: string | null;
+  checkout_id?: string | null;
   centers?: {
     quickbooks_customer_id?: string | null;
   } | Array<{
@@ -1401,15 +1402,15 @@ export function findQuickBooksPaidInvoiceMatchForOrder(
       return Boolean(receivable && receivable.status === 'paid' && receivable.amountCents === amountCents);
     });
 
-  const directOrderMatches = paidAmountMatches.filter(({ invoice }) => quickBooksInvoiceMentionsOrder(invoice, order.id));
-  const selected = directOrderMatches.length === 1
-    ? directOrderMatches[0]
-    : directOrderMatches.length > 1
-      ? null
-      : paidAmountMatches.length === 1
-        ? paidAmountMatches[0]
-        : null;
-  if (!selected) return null;
+  // Several destinations may have the same amount and customer. Even a
+  // single paid invoice can belong to a sibling. Only the first line is our
+  // order marker, since customer-provided notes can follow it.
+  const directOrderMatches = paidAmountMatches.filter(({ invoice }) => order.checkout_id
+    ? cleanText(invoice?.PrivateNote).split(/\r?\n/, 1)[0] === `Sobrew order ${order.id}`
+    : quickBooksInvoiceMentionsOrder(invoice, order.id));
+  const matches = !order.checkout_id && directOrderMatches.length === 0 ? paidAmountMatches : directOrderMatches;
+  if (matches.length !== 1) return null;
+  const selected = matches[0];
 
   return {
     amountCents: selected.receivable.amountCents,

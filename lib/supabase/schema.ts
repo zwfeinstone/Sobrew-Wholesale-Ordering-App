@@ -90,6 +90,19 @@ export type ShopifyOrderFields = {
   shipping_country: string | null;
 };
 
+// Added by the local multi-location checkout migration. The receipt and
+// notification queue live in the private schema and are only accessed by RPC.
+type CheckoutOrderLink = { checkout_id: string | null };
+type CheckoutEmailJob = {
+  job_id: string;
+  claim_token: string;
+  checkout: Json;
+  order_id: string | null;
+  customer_email: string;
+  customer_name: string;
+  sales_email: string | null;
+};
+
 export type ShopifyOrderImport = {
   id: string;
   shop_domain: string;
@@ -149,9 +162,9 @@ export type Database = Omit<GeneratedDatabase, 'public'> & {
         Relationships: [];
       };
       orders: PublicSchema['Tables']['orders'] & {
-        Row: PublicSchema['Tables']['orders']['Row'] & ShopifyOrderFields;
-        Insert: PublicSchema['Tables']['orders']['Insert'] & Partial<ShopifyOrderFields>;
-        Update: PublicSchema['Tables']['orders']['Update'] & Partial<ShopifyOrderFields>;
+        Row: PublicSchema['Tables']['orders']['Row'] & ShopifyOrderFields & CheckoutOrderLink;
+        Insert: PublicSchema['Tables']['orders']['Insert'] & Partial<ShopifyOrderFields & CheckoutOrderLink>;
+        Update: PublicSchema['Tables']['orders']['Update'] & Partial<ShopifyOrderFields & CheckoutOrderLink>;
       };
       shopify_order_imports: {
         Row: ShopifyOrderImport;
@@ -211,6 +224,11 @@ export type Database = Omit<GeneratedDatabase, 'public'> & {
       };
     };
     Functions: Omit<Functions, 'admin_prospecting_report_v1' | 'save_prospecting_record_v1'> & {
+      place_portal_checkout: { Args: { submission_id: string; groups: Json }; Returns: Json };
+      read_portal_checkout: { Args: { checkout_id: string }; Returns: Json };
+      portal_location_last_orders: { Args: Record<PropertyKey, never>; Returns: { location_id: string; items: Json }[] };
+      claim_portal_checkout_email_jobs: { Args: { p_checkout_id: string | null }; Returns: CheckoutEmailJob[] };
+      complete_portal_checkout_email_job: { Args: { p_job_id: string; p_claim_token: string; p_sent: boolean }; Returns: boolean };
       get_customer_stock_balances: { Args: { p_center_id: string }; Returns: { allocation_id: string; product_id: string; initial_quantity: number; available_quantity: number; reserved_quantity: number; on_hand_quantity: number; shared_product_count: number }[] };
       consume_customer_stock_for_order_item: { Args: { p_order_item_id: string; p_shipping_cost_cents: number }; Returns: number };
       sync_shopify_product_variant: { Args: { p_variant: Json }; Returns: Json };

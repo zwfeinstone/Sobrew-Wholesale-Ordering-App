@@ -9,6 +9,67 @@
 
 Use Supabase SQL editor or CLI migrations.
 
+## Multi-location checkout
+
+Apply [20261218180306_multi_location_checkout.sql](migrations/20261218180306_multi_location_checkout.sql)
+once before deploying the matching portal and email worker. Use a database with
+the preceding migrations in place, including the single-order checkout,
+location, order recovery, invoicing and shared customer-stock migrations. The
+first two setup files alone are insufficient. Check migration history first
+if the database was provisioned separately.
+
+For a local Supabase instance that already has those prerequisites, run the
+following from the repository root with Supabase CLI 2.111.0 or compatible.
+These commands target the local database. Running the SQL file directly does
+not record a migration history entry.
+
+```bash
+supabase db query --local --file db/migrations/20261218180306_multi_location_checkout.sql
+supabase db query --local "select to_regprocedure('public.place_portal_checkout(uuid,jsonb)'), to_regprocedure('public.read_portal_checkout(uuid)'), to_regprocedure('public.portal_location_last_orders()')"
+supabase db advisors --local
+```
+
+All three returned signatures should be present. Apply the same file through
+the deployment environment's migration process after testing. Earlier orders
+keep a null `checkout_id`. Each new grouped checkout writes one ordinary order
+per destination and a private receipt. Only the orders go through fulfillment
+and billing. Receipt lookup and the email queue must remain available if the
+portal is rolled back.
+
+The transaction queues one customer confirmation and one staff alert per order.
+The server sends them after commit. The scheduled `/api/cron/checkout-emails`
+worker uses `CRON_SECRET` and the server's service role to retry pending jobs.
+Configure the existing Resend settings before rollout. Automatic retries end
+23 hours after a job's first claim. Check provider delivery records for unsent
+jobs past that point before manually resending.
+
+### Isolated checkout tests
+
+Run both scripts with PGlite 0.5.10. The scripts create disposable in-memory
+databases with test identities and the actual checkout and inventory functions.
+They use no project credentials and send no messages. If PGlite is already
+installed, set `PGLITE_MODULE` to its absolute `dist/index.js` path and skip
+the temporary installation.
+
+```bash
+export NVM_DIR="$HOME/.nvm"
+[ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"
+nvm use
+
+PGLITE_DIR="$(mktemp -d)"
+npm install --prefix "$PGLITE_DIR" --ignore-scripts --no-audit --no-fund @electric-sql/pglite@0.5.10
+PGLITE_MODULE="$PGLITE_DIR/node_modules/@electric-sql/pglite/dist/index.js"
+CHECKOUT_PGLITE_MODULE="$PGLITE_MODULE" node scripts/test-multi-location-checkout-db.mjs
+CUSTOMER_STOCK_PGLITE_MODULE="$PGLITE_MODULE" node scripts/test-customer-held-stock-db.mjs
+```
+
+Coverage includes 17 destinations with 119 lines, single-location scheduling,
+stale prices and addresses, shared-stock shortages, retries, order recovery,
+one first-order bonus and email leases. PGlite uses one session. In staging,
+also submit identical requests concurrently from two sessions and confirm
+they return the same order IDs. Race two different checkouts for the final
+prepaid bags and verify that only one commits when both cannot be filled.
+
 ## Archiving prepaid customer-stock orders
 
 `20261020232822_allow_held_stock_order_archiving.sql` allows the original billed

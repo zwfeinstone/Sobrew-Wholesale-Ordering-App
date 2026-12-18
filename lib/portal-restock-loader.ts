@@ -2,10 +2,12 @@ import 'server-only';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { loadCustomerStockBalances } from '@/lib/customer-stock';
+import type { DeliveryLocation } from '@/lib/location-cart';
 import {
   buildRecurringSummary,
   buildRestockProducts,
   type PortalProductRow,
+  type LocationLastOrder,
   type RecentOrderRow,
 } from '@/lib/portal-restock-data';
 
@@ -63,11 +65,39 @@ export async function loadLegacyCatalog(supabase: SupabaseClient, centerId: stri
   });
 }
 
-async function loadRecentOrder(supabase: SupabaseClient, centerId: string) {
+async function loadRestockLocations(supabase: SupabaseClient, centerId: string): Promise<DeliveryLocation[]> {
+  const { data, error } = await supabase
+    .from('center_locations')
+    .select('id,name,address1,address2,city,state,zip')
+    .eq('center_id', centerId)
+    .eq('is_active', true)
+    .order('name', { ascending: true })
+    .order('id', { ascending: true });
+  // A failed lookup must never turn a multi-location customer into a single cart.
+  throwForQueryError('delivery locations', error);
+  return data ?? [];
+}
+
+async function loadLocationLastOrders(supabase: SupabaseClient, locations: DeliveryLocation[]): Promise<LocationLastOrder[]> {
+  const { data, error } = await supabase.rpc('portal_location_last_orders');
+  if (error) throw error;
+  const active = new Set(locations.map(location => location.id));
+  // Pass only the fields needed to reconstruct carts from the current catalog.
+  return (data ?? []).flatMap(({ location_id, items }: LocationLastOrder) => {
+    if (!active.has(location_id) || !Array.isArray(items)) return [];
+    return [{ location_id, items: items.map(({ product_id, qty }) => ({ product_id, qty })) }];
+  });
+}
+
+async function loadRecentOrder(supabase: SupabaseClient, centerId: string, locationId?: string) {
+  // Removing an address clears its foreign key but retains the shipping snapshot.
+  // Only include an unassigned legacy order when it has no saved destination.
+  const legacy = 'and(center_location_id.is.null,shipping_name.is.null,shipping_address1.is.null)';
   const { data, error } = await supabase
     .from('orders')
     .select('id,subtotal_cents,created_at,order_items(id,product_id,product_name_snapshot,qty,unit_price_cents)')
     .eq('center_id', centerId)
+    .or(locationId ? `center_location_id.eq.${locationId},${legacy}` : legacy)
     .order('created_at', { ascending: false })
     .order('id', { ascending: false })
     .limit(1);
@@ -102,13 +132,20 @@ async function optionalSummary<T>(scope: string, query: Promise<T>): Promise<T |
 }
 
 export async function loadPortalRestockData(supabase: SupabaseClient, centerId: string) {
-  const recentOrder = optionalSummary('recent order', loadRecentOrder(supabase, centerId));
+  const activeLocations = loadRestockLocations(supabase, centerId);
+  const recentOrder = optionalSummary('recent order', activeLocations.then(locations =>
+    locations.length > 1 ? null : loadRecentOrder(supabase, centerId, locations[0]?.id)
+  ));
+  const lastOrders = optionalSummary('location order history', activeLocations.then(locations =>
+    locations.length > 1 ? loadLocationLastOrders(supabase, locations) : []
+  ));
   const recurringSummary = optionalSummary('recurring summary', loadRecurringSummary(supabase, centerId));
-  const [catalogResult, customerStockBalances] = await Promise.all([
+  const [catalogResult, customerStockBalances, locations] = await Promise.all([
     supabase
       .from('portal_catalog')
       .select('product_id,name,description,image_url,category,current_price_cents'),
     loadCustomerStockBalances(supabase, centerId),
+    activeLocations,
   ]);
 
   let productRows: PortalProductRow[];
@@ -120,5 +157,5 @@ export async function loadPortalRestockData(supabase: SupabaseClient, centerId: 
     productRows = (catalogResult.data ?? []) as PortalProductRow[];
   }
 
-  return { products: buildRestockProducts(productRows, customerStockBalances), recentOrder, recurringSummary };
+  return { products: buildRestockProducts(productRows, customerStockBalances), locations, lastOrders, recentOrder, recurringSummary };
 }

@@ -236,6 +236,7 @@ describe('billing after shipment', () => {
     ['invoiced', 'order_shipped_invoiced'],
     ['skipped', 'order_shipped'],
   ])('reports %s billing only after shipment is saved', async (status, toast) => {
+    state.order = { ...state.order, shipping_name: 'South', shipping_address1: '81 Main St' };
     const ship = await action();
     state.billing.mockImplementation(async () => {
       expect(state.order.status).toBe('Shipped');
@@ -247,7 +248,7 @@ describe('billing after shipment', () => {
     expect(state.billing).toHaveBeenCalledExactlyOnceWith('order-1');
     expect(state.shippingEmail).toHaveBeenCalledExactlyOnceWith(
       ['shipping@example.com'], [], [{ carrier: 'UPS', trackingCode: 'TRACK-123' }],
-      expect.objectContaining({ orderId: 'order-1', customerName: 'Customer' }),
+      expect.objectContaining({ orderId: 'order-1', customerName: 'Customer', destination: 'South · 81 Main St' }),
     );
   });
 

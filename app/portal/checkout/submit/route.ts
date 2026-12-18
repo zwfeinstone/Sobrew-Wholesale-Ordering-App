@@ -8,6 +8,9 @@ import { getVerifiedClaims } from '@/lib/supabase/verified-claims';
 import { env } from '@/lib/env';
 import { submitPortalOrderWithContext } from '../submit-order';
 
+// Allow the background worker to process large multi-location checkouts.
+export const maxDuration = 300;
+
 export async function POST(request: NextRequest) {
   const requestStartedAt = performance.now();
   let authDurationMs = 0;
@@ -62,21 +65,10 @@ export async function POST(request: NextRequest) {
     supabase,
   });
 
-  if (result.type === 'invalid_cart') {
-    return redirectWithRefreshedCookies('/portal/checkout?toast=invalid_cart');
-  }
-
-  if (result.type === 'checkout_error') {
-    return redirectWithRefreshedCookies('/portal/checkout?toast=checkout_error');
-  }
-
-  if (result.type === 'location_required') {
-    return redirectWithRefreshedCookies('/portal/checkout?toast=location_required');
-  }
-
-  if (result.type === 'stock_unavailable') {
-    return redirectWithRefreshedCookies('/portal/checkout?toast=stock_unavailable');
-  }
-
-  return redirectWithRefreshedCookies(result.location);
+  if (result.type === 'redirect') return redirectWithRefreshedCookies(result.location);
+  const query = new URLSearchParams({ toast: result.type });
+  if (result.locationId) query.set('location', result.locationId);
+  if (result.rejected) query.set('rejected', result.rejected);
+  if (result.conflict) query.set('conflict', result.conflict);
+  return redirectWithRefreshedCookies(`/portal/checkout?${query}`);
 }

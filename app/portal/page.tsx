@@ -29,7 +29,7 @@ export default async function PortalPage() {
   const supabase = await createClient();
   const centerId = profile.center_id ?? user.id;
   const cartStorageKey = cartStorageKeyForUser(user.id);
-  const { products, recentOrder, recurringSummary } = await loadPortalRestockData(supabase, centerId);
+  const { products, locations, lastOrders, recentOrder, recurringSummary } = await loadPortalRestockData(supabase, centerId);
   const centerName = !profile.is_admin ? profile.center?.name?.trim() ?? '' : '';
 
   return (
@@ -37,12 +37,15 @@ export default async function PortalPage() {
       isAdmin={Boolean(profile.is_admin)}
       cartStorageKey={cartStorageKey}
       centerName={centerName}
+      centerId={centerId}
+      locations={locations}
+      lastOrders={locations.length > 1 ? lastOrders : undefined}
       products={products}
-      recentOrderSlot={
+      recentOrderSlot={locations.length <= 1 && (
         <Suspense fallback={<div className="restock-recent" role="status">Loading last order…</div>}>
           <RecentOrder recentOrder={recentOrder} products={products} cartStorageKey={cartStorageKey} />
         </Suspense>
-      }
+      )}
       recurringSummarySlot={
         <Suspense fallback={<div className="restock-recurring" role="status">Checking schedule…</div>}>
           <RecurringSummary recurringSummary={recurringSummary} />

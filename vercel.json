@@ -11,6 +11,14 @@
   },
   "crons": [
     {
+      "path": "/api/cron/checkout-emails",
+      "schedule": "0 4 * * *"
+    },
+    {
+      "path": "/api/cron/checkout-emails",
+      "schedule": "0 16 * * *"
+    },
+    {
       "path": "/api/cron/recurring-orders",
       "schedule": "0 13 * * *"
     },

@@ -1,29 +1,23 @@
 'use client';
 
-import { ProductThumbnail } from '@/components/product-thumbnail';
 import Link from 'next/link';
-import { memo, type ReactNode, useDeferredValue, useMemo, useState } from 'react';
-import { ArrowRight, CalendarSync, ChevronDown, History, Search, ShoppingBag, X } from 'lucide-react';
+import { type ReactNode, useMemo } from 'react';
+import { ArrowRight, CalendarSync, History, MapPin, ShoppingBag } from 'lucide-react';
 import { usd } from '@/lib/utils';
-import { CustomerStockSummary } from '@/components/customer-stock-summary';
 import { CustomerStockRefresh } from '@/components/customer-stock-refresh';
 import type { CustomerStockBalance } from '@/lib/customer-stock';
 import {
   CartCatalogSync,
-  CatalogQuantityControl,
   ReorderButton,
   useCart,
   type Item,
   type CartProductSnapshot,
 } from '@/components/cart-client';
-import {
-  PRODUCT_CATEGORY_OPTIONS,
-  UNCATEGORIZED_PRODUCT_CATEGORY,
-  productCategoryGroupKey,
-  productCategoryLabel,
-  productCategorySortRank,
-  type ProductCategoryGroup,
-} from '@/lib/product-categories';
+import { productCategoryLabel } from '@/lib/product-categories';
+import { RestockCatalog } from '@/components/restock-catalog';
+import LocationRestock, { type LocationRestockProps } from '@/components/location-restock';
+import { useHasLocationDraft } from '@/components/location-cart';
+import { locationAddress, type DeliveryLocation } from '@/lib/location-cart';
 
 export type PortalRestockProduct = {
   product_id: string;
@@ -54,6 +48,9 @@ type PortalRestockWorkspaceProps = {
   isAdmin?: boolean;
   cartStorageKey: string;
   centerName: string;
+  centerId?: string;
+  locations?: DeliveryLocation[];
+  lastOrders?: LocationRestockProps['lastOrders'];
   products: PortalRestockProduct[];
   recentOrder?: PortalRecentOrder | null;
   recurringSummary?: PortalRecurringSummary;
@@ -61,57 +58,11 @@ type PortalRestockWorkspaceProps = {
   recurringSummarySlot?: ReactNode;
 };
 
-const productNameCollator = new Intl.Collator('en-US', { numeric: true, sensitivity: 'base' });
-
-function productMatchesSearch(product: PortalRestockProduct, query: string) {
-  if (!query) return true;
-  return [product.name, product.description, productCategoryLabel(product.category)]
-    .filter((value): value is string => Boolean(value))
-    .some((value) => value.toLocaleLowerCase().includes(query));
-}
-
-function categoryOptions(products: PortalRestockProduct[]) {
-  const productCategories = new Set(products.map((product) => productCategoryGroupKey(product.category)));
-  const options: Array<{ label: string; value: ProductCategoryGroup }> = PRODUCT_CATEGORY_OPTIONS
-    .filter((option) => productCategories.has(option.value))
-    .map((option) => option);
-  if (productCategories.has(UNCATEGORIZED_PRODUCT_CATEGORY)) {
-    options.push({ label: 'Other', value: UNCATEGORIZED_PRODUCT_CATEGORY });
-  }
-  return options;
-}
-
-const RestockProductRow = memo(function RestockProductRow({ product, products, storageKey }: {
-  product: PortalRestockProduct;
-  products: PortalRestockProduct[];
+function RestockOrderSidebar({ storageKey, products, location }: {
   storageKey: string;
+  products: PortalRestockProduct[];
+  location?: DeliveryLocation;
 }) {
-  return (
-    <article className="guide-row">
-      <ProductThumbnail
-        className="guide-photo"
-        src={product.image_url}
-        name={product.name}
-        category={product.category}
-        width={88}
-        height={88}
-        sizes="(max-width: 640px) 58px, 88px"
-      />
-      <div className="guide-info">
-        <h3>{product.name}</h3>
-        <p>{product.description || productCategoryLabel(product.category)}</p>
-      </div>
-      <p className="guide-price">
-        {usd(product.price_cents)}
-        {product.customer_stock ? <small>Purchased batch</small> : null}
-      </p>
-      <CatalogQuantityControl compact product={product} products={products} storageKey={storageKey} />
-      {product.customer_stock ? <CustomerStockSummary balance={product.customer_stock} /> : null}
-    </article>
-  );
-});
-
-function RestockOrderSidebar({ storageKey, products }: { storageKey: string; products: PortalRestockProduct[] }) {
   const { itemCount, items, subtotalCents } = useCart(storageKey);
   const byId = useMemo(() => new Map(products.map((product) => [product.product_id, product])), [products]);
   const count = `${itemCount} item${itemCount === 1 ? '' : 's'}`;
@@ -125,6 +76,15 @@ function RestockOrderSidebar({ storageKey, products }: { storageKey: string; pro
           <h2 id="restock-order-heading">Your order</h2>
           <span>{count}</span>
         </div>
+        {location && (
+          <div className="restock-saved-address">
+            <MapPin size={19} aria-hidden="true" />
+            <div>
+              <strong>{location.name || 'Delivery location'}</strong>
+              <address>{locationAddress(location)}</address>
+            </div>
+          </div>
+        )}
         {!items.length ? (
           <p className="guide-empty">Add products to see them here.</p>
         ) : (
@@ -166,7 +126,7 @@ export function RestockRecentOrder({ recentOrder, products, cartStorageKey }: {
   products: CartProductSnapshot[];
   cartStorageKey: string;
 }) {
-  if (!recentOrder) return <p className="restock-recent">Choose products below to build your first order.</p>;
+  if (!recentOrder) return <p className="restock-recent">Choose products below to build your order.</p>;
   const { itemCount, unavailableItemCount, reorderTotalChanged } = recentOrder;
   return (
     <section className="restock-recent" aria-label="Last order">
@@ -212,6 +172,9 @@ export function RestockRecurringSummary({ recurringSummary }: { recurringSummary
 
 export function PortalRestockWorkspace({
   isAdmin = false,
+  centerId,
+  locations = [],
+  lastOrders,
   cartStorageKey,
   products,
   recentOrder = null,
@@ -219,36 +182,22 @@ export function PortalRestockWorkspace({
   recentOrderSlot,
   recurringSummarySlot,
 }: PortalRestockWorkspaceProps) {
-  const [query, setQuery] = useState('');
-  const [category, setCategory] = useState<ProductCategoryGroup | 'all'>('all');
-  const deferredQuery = useDeferredValue(query.trim().toLocaleLowerCase());
-
-  const availableCategories = useMemo(() => categoryOptions(products), [products]);
-  const sortedProducts = useMemo(
-    () => [...products].sort((left, right) => {
-      const categoryRank = productCategorySortRank(left.category) - productCategorySortRank(right.category);
-      return categoryRank || productNameCollator.compare(left.name, right.name);
-    }),
-    [products]
-  );
-  const filteredProducts = useMemo(
-    () => sortedProducts.filter((product) => (
-      (category === 'all' || productCategoryGroupKey(product.category) === category)
-      && productMatchesSearch(product, deferredQuery)
-    )),
-    [category, deferredQuery, sortedProducts]
-  );
-
-  const groupedProducts = useMemo(() => {
-    const groups = new Map<ProductCategoryGroup, PortalRestockProduct[]>();
-    for (const product of filteredProducts) {
-      const productCategory = productCategoryGroupKey(product.category);
-      const group = groups.get(productCategory);
-      if (group) group.push(product);
-      else groups.set(productCategory, [product]);
-    }
-    return [...groups.entries()];
-  }, [filteredProducts]);
+  const hasDrafts = useHasLocationDraft(cartStorageKey, centerId);
+  const schedules = recurringSummarySlot ?? (recurringSummary ? <RestockRecurringSummary recurringSummary={recurringSummary} /> : null);
+  // Continue editing the same cart if an account drops to a single address.
+  // Switching storage formats here would orphan its delivery notes and items.
+  if (centerId && (locations.length > 1 || hasDrafts)) {
+    return (
+      <LocationRestock
+        cartStorageKey={cartStorageKey}
+        centerId={centerId}
+        locations={locations}
+        products={products}
+        lastOrders={lastOrders}
+        recurringSummarySlot={schedules}
+      />
+    );
+  }
 
   return (
     <div className="order-guide">
@@ -257,71 +206,11 @@ export function PortalRestockWorkspace({
       <div className="guide-heading">
         <h1 className="portal-title">Restock</h1>
         {recentOrderSlot ?? <RestockRecentOrder recentOrder={recentOrder} products={products} cartStorageKey={cartStorageKey} />}
-        {recurringSummarySlot ?? (recurringSummary ? <RestockRecurringSummary recurringSummary={recurringSummary} /> : null)}
+        {schedules}
       </div>
       <div className="guide-layout">
-        <div className="guide-catalog">
-          <section className="guide-filters" aria-label="Filter products">
-            <div className="guide-search">
-              <Search aria-hidden="true" size={20} />
-              <label className="sr-only" htmlFor="restock-search">Search products</label>
-              <input
-                id="restock-search"
-                type="search"
-                placeholder="Search products"
-                value={query}
-                maxLength={80}
-                onChange={(event) => setQuery(event.target.value)}
-              />
-              {query ? (
-                <button type="button" aria-label="Clear product search" onClick={() => setQuery('')}><X size={18} aria-hidden="true" /></button>
-              ) : null}
-            </div>
-            <label className="guide-category">
-              <span className="sr-only">Product category</span>
-              <select value={category} onChange={(event) => setCategory(event.target.value as ProductCategoryGroup | 'all')}>
-                <option value="all">All categories</option>
-                {availableCategories.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-              </select>
-              <ChevronDown size={18} aria-hidden="true" />
-            </label>
-          </section>
-          <p className="sr-only" aria-live="polite">
-            {filteredProducts.length} product{filteredProducts.length === 1 ? '' : 's'} shown.
-          </p>
-          {!filteredProducts.length ? (
-            <div className="empty-state">
-              <p className="text-lg font-semibold text-slate-950">{products.length ? 'No products match those filters.' : 'No orderable products assigned yet.'}</p>
-              <p className="mt-2 text-sm text-slate-500">{products.length ? 'Try a different search or browse all product types.' : isAdmin ? 'This admin account has no customer catalog assigned.' : 'Your customer catalog needs product assignments and approved prices. Contact your Sobrew representative.'}</p>
-              {!products.length && isAdmin ? <Link className="btn-secondary mt-4" href="/admin">Back to admin</Link> : null}
-              {products.length ? <button
-                className="btn-secondary mt-4"
-                type="button"
-                onClick={() => {
-                  setQuery('');
-                  setCategory('all');
-                }}
-              >
-                Reset filters
-              </button> : null}
-            </div>
-          ) : null}
-          {groupedProducts.map(([groupCategory, groupProducts]) => (
-            <section key={groupCategory} className="guide-group" aria-labelledby={`category-${groupCategory}`}>
-              <div className="guide-group-heading">
-                <h2 id={`category-${groupCategory}`}>{groupCategory === UNCATEGORIZED_PRODUCT_CATEGORY ? 'Other products' : productCategoryLabel(groupCategory)}</h2>
-                <span>{groupProducts.length}</span>
-              </div>
-              <div className="guide-products">
-                {groupProducts.map((product) => (
-                  <RestockProductRow key={product.product_id} product={product} products={products} storageKey={cartStorageKey} />
-                ))}
-              </div>
-            </section>
-          ))}
-        </div>
-
-        <RestockOrderSidebar storageKey={cartStorageKey} products={products} />
+        <RestockCatalog isAdmin={isAdmin} products={products} cartStorageKey={cartStorageKey} />
+        <RestockOrderSidebar storageKey={cartStorageKey} products={products} location={locations[0]} />
       </div>
     </div>
   );

@@ -33,6 +33,7 @@ async function saveLocation(formData: FormData, updating: boolean): Promise<Port
   revalidatePath('/portal/settings');
   revalidatePath('/portal/cart');
   revalidatePath('/portal/checkout');
+  revalidatePath('/portal');
   return { status: 'success', message: updating ? 'Delivery address updated.' : 'Delivery location added. It is ready to use at checkout.' };
 }
 

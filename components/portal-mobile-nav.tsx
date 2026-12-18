@@ -13,13 +13,14 @@ const destinations = [
 ];
 
 type PortalMenuProps = {
+  centerId?: string;
   accountName: string;
   isAdmin: boolean;
   storageKey: string;
   children: ReactNode;
 };
 
-export function PortalMobileNav({ accountName, isAdmin, storageKey, children }: PortalMenuProps) {
+export function PortalMobileNav({ accountName, isAdmin, storageKey, centerId, children }: PortalMenuProps) {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
   const menu = useRef<HTMLDivElement>(null);
@@ -58,7 +59,7 @@ export function PortalMobileNav({ accountName, isAdmin, storageKey, children }: 
     <>
       <nav aria-label="Wholesale" className="portal-desktop-links">{links}</nav>
       <div className="portal-account">
-        <PortalCartLink storageKey={storageKey} />
+        <PortalCartLink storageKey={storageKey} centerId={centerId} />
         <div className="portal-menu" ref={menu}>
           <button
             type="button"
@@ -82,7 +83,7 @@ export function PortalMobileNav({ accountName, isAdmin, storageKey, children }: 
               <div className="portal-compact-links">
                 <strong>{accountName}</strong>
                 {links}
-                <PortalCartLink storageKey={storageKey} />
+                <PortalCartLink storageKey={storageKey} centerId={centerId} />
               </div>
               <Link href="/portal/settings" aria-current={pathname === '/portal/settings' ? 'page' : undefined}>Account settings</Link>
               {isAdmin ? <Link href="/admin">Admin</Link> : null}

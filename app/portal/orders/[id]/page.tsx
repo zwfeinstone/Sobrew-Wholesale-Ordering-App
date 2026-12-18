@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { ClearCart } from '@/components/cart-client';
 import { OrderStatusBadge, OrderStatusTimeline } from '@/components/order-status';
@@ -38,6 +39,7 @@ export default async function OrderDetail(
   const { data: items } = await supabase.from('order_items')
     .select('id,qty,line_total_cents,product_id,product_name_snapshot,unit_price_cents')
     .eq('order_id', order.id);
+  const destination = [order.shipping_name, order.shipping_address1, order.shipping_address2, order.shipping_city, order.shipping_state, order.shipping_zip].filter(Boolean).join(', ');
 
   return (
     <div className="space-y-6">
@@ -60,6 +62,8 @@ export default async function OrderDetail(
         </div>
         {!isOrderConfirmation ? <>
           <h1 className="page-title mt-4">Order from {formatOrderTimestamp(order.created_at)}</h1>
+          {destination && <p className="mt-3 font-semibold [overflow-wrap:anywhere]">{destination}</p>}
+          {order.checkout_id && <Link className="portal-text-link" href={`/portal/checkout/confirmation/${order.checkout_id}`}>View checkout confirmation</Link>}
           <p className="page-subtitle mt-3">Review the items and reorder the products that are still available to your center.</p>
         </> : null}
         <div className="mt-6">
@@ -82,6 +86,7 @@ export default async function OrderDetail(
           <p className="mt-2 text-3xl font-semibold text-slate-950">{usd(order.subtotal_cents)}</p>
         </div>
         <OrderReorder
+          locationId={order.center_location_id}
           catalog={catalog}
           lines={items ?? []}
           storageKey={cartStorageKey}

@@ -19,7 +19,7 @@ export default async function CheckoutPage(
       ? searchToast
       : '';
   const centerId = profile?.center_id ?? user.id;
-  const [{ data: locations }, cartProducts] = await Promise.all([
+  const [{ data: locations, error: locationsError }, cartProducts] = await Promise.all([
     supabase
       .from('center_locations')
       .select('id,name,address1,address2,city,state,zip')
@@ -29,8 +29,13 @@ export default async function CheckoutPage(
     getCenterCartProducts(supabase, centerId, { includeImages: true }),
   ]);
 
+  if (locationsError) return <p role="alert">We couldn’t check your delivery addresses. Refresh this page before ordering.</p>;
   return (
     <CheckoutForm
+      centerId={centerId}
+      rejected={typeof searchParams?.rejected === 'string' ? searchParams.rejected : undefined}
+      problemLocation={typeof searchParams?.location === 'string' ? searchParams.location : undefined}
+      conflict={typeof searchParams?.conflict === 'string' ? searchParams.conflict : undefined}
       actionUrl="/portal/checkout/submit"
       cartStorageKey={cartStorageKey}
       initialToast={initialToast}

@@ -194,7 +194,7 @@ export function AdminOrderWorkspace({ orders, fullQueue, counts, canArchive, can
       </button>)}
     </div>
     <div className="sb-queue-toolbar">
-      <label className="workspace-search"><Search aria-hidden="true" /><input type="search" value={query} onChange={event => updateFilters({ query: event.target.value })} placeholder="Search customer, product or order" aria-label="Search orders" /></label>
+      <label className="workspace-search"><Search aria-hidden="true" /><input type="search" value={query} onChange={event => updateFilters({ query: event.target.value })} placeholder="Search customer, location, product or order" aria-label="Search orders" /></label>
       <button className="icon-button sb-toggle-filters" type="button" aria-label="Order filters" aria-expanded={filtersOpen} aria-controls="order-filters" onClick={() => setFiltersOpen(!filtersOpen)}><SlidersHorizontal /></button>
       <div id="order-filters" className={filtersOpen ? 'expanded' : ''}>
         <select className="input" value={kind} onChange={event => updateFilters({ kind: event.target.value })} aria-label="Order type"><option value="all">All types</option><option value="wholesale">Wholesale</option><option value="shopify">Shopify</option><option value="sample">Samples</option></select>
@@ -231,6 +231,7 @@ export function AdminOrderWorkspace({ orders, fullQueue, counts, canArchive, can
                 {order.customerName} {order.notes ? <MessageSquareText aria-label="Delivery instructions" /> : null}
               </button>
               <p>{orderNumber(order)}<span> · {formatAppDate(order.createdAt, 'Unknown', { day: 'numeric', month: 'short' })}</span></p>
+              {order.source !== 'shopify' && order.recipient && order.recipient !== order.customerName && <p>{order.recipient}</p>}
               {order.source === 'shopify' ? <span className="workspace-badge">Paid in Shopify</span> : order.kind === 'prospecting_sample' ? <span className="workspace-badge">Sample</span> : null}
               {order.source === 'shopify' && order.status === 'Shipped' && order.shopifySyncStatus !== 'synced' ? <p className="text-rose-700">Shopify sync needs attention</p> : null}
             </div>

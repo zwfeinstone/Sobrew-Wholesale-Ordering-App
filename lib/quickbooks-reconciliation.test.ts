@@ -54,6 +54,28 @@ afterEach(() => {
 });
 
 describe('QuickBooks reconciliation reads', () => {
+  it('links a paid invoice only to its own location when two archived orders have the same subtotal', async () => {
+    const first = { ...order('location-one'), checkout_id: 'same-checkout' };
+    const second = { ...order('location-two'), checkout_id: 'same-checkout' };
+    const invoice = {
+      ...paidInvoice(first.id),
+      PrivateNote: `Sobrew order ${first.id}\nAlso deliver Sobrew order ${second.id} to the office`,
+    };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ QueryResponse: { Invoice: [invoice] } })));
+    const result = await reconcileQuickBooksPaidInvoicesForOrders([second, first]);
+    expect(result.error).toBeNull();
+    expect(result.reconciled).toMatchObject([{ orderId: first.id, invoiceId: invoice.Id }]);
+    expect(database.updates.map(item => item.id)).toEqual([first.id]);
+  });
+
+  it('leaves an unlabeled invoice for review even when only one destination is in the queue', async () => {
+    const invoice = { ...paidInvoice('one'), PrivateNote: '' };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ QueryResponse: { Invoice: [invoice] } })));
+    const result = await reconcileQuickBooksPaidInvoicesForOrders([{ ...order('one'), checkout_id: 'checkout' }]);
+    expect(result).toEqual({ error: null, reconciled: [] });
+    expect(database.updates).toEqual([]);
+  });
+
   it('shares a customer/date-window read without mixing order matches', async () => {
     const fetchMock = vi.fn().mockResolvedValue(Response.json({ QueryResponse: { Invoice: [paidInvoice('one'), paidInvoice('two')] } }));
     vi.stubGlobal('fetch', fetchMock);

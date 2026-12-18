@@ -35,6 +35,15 @@ test('shows all three allocation counts in the order guide and caps cart quantit
   await expect(quantity).toHaveValue('900');
   await expect(page.getByRole('button', { name: 'Increase Custom 8-ounce bags quantity' })).toBeDisabled();
   expect(await page.evaluate(() => window.checkoutFixture.readCart()[0].qty)).toBe(900);
+  await expect(page.getByText('Quantity limited to 900.')).toBeVisible();
+  const place = page.getByRole('button', { name: 'Place order', exact: true });
+  await place.click();
+  await expect(quantity).toBeFocused();
+  expect(await page.evaluate(() => window.checkoutFixture.calls.length)).toBe(0);
+  await quantity.fill('850');
+  await place.click();
+  await expect.poll(() => page.evaluate(() => window.checkoutFixture.calls.length)).toBe(1);
+  expect(await page.evaluate(() => JSON.parse(window.checkoutFixture.calls[0].cart_json)[0].qty)).toBe(850);
 });
 
 test('disables exhausted batches and removes stale cart quantities', async ({ page }) => {

@@ -1,14 +1,17 @@
 import { waitUntil } from '@vercel/functions';
 import { trackServerProductEvent } from '@/lib/analytics-server';
 import { sendOrderEmails } from '@/lib/email';
+import { deliverCheckoutEmails } from '@/lib/portal-checkout-emails';
+import { UUID_PATTERN, checkoutReceiptFrom, placedItemsFrom } from '@/lib/portal-checkout';
 import { isRecurringFrequency } from '@/lib/recurring';
+import type { CheckoutGroup } from '@/lib/location-cart';
+import type { createClient } from '@/lib/supabase/server';
+
+type CheckoutFailure = 'invalid_cart' | 'location_required' | 'stock_unavailable' | 'checkout_error';
 
 export type PortalCheckoutSubmitResult =
   | { type: 'redirect'; location: string }
-  | { type: 'invalid_cart' }
-  | { type: 'location_required' }
-  | { type: 'stock_unavailable' }
-  | { type: 'checkout_error' };
+  | { type: CheckoutFailure; locationId?: string; rejected?: string; conflict?: string };
 
 type PortalCheckoutProfile = {
   center?: { id: string; name: string | null; is_active?: boolean | null } | null;
@@ -20,12 +23,6 @@ type PortalCheckoutProfile = {
 type NormalizedCartItem = {
   product_id: string;
   qty: number;
-};
-
-type CartItemWithPricing = NormalizedCartItem & {
-  line_total_cents: number;
-  name: string;
-  price_cents: number;
 };
 
 type PlacedOrderRow = {
@@ -42,44 +39,6 @@ type PlacedOrderRow = {
   was_created: boolean;
 };
 
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-function placedItemsFrom(value: unknown): CartItemWithPricing[] | null {
-  if (!Array.isArray(value) || !value.length) return null;
-
-  const items: CartItemWithPricing[] = [];
-  for (const rawItem of value) {
-    if (!rawItem || typeof rawItem !== 'object') return null;
-    const item = rawItem as Record<string, unknown>;
-    const productId = typeof item.product_id === 'string' ? item.product_id : '';
-    const name = typeof item.name === 'string' ? item.name : '';
-    const qty = Number(item.qty);
-    const priceCents = Number(item.price_cents);
-    const lineTotalCents = Number(item.line_total_cents);
-    if (
-      !UUID_PATTERN.test(productId)
-      || !name
-      || !Number.isInteger(qty)
-      || qty <= 0
-      || !Number.isInteger(priceCents)
-      || priceCents < 0
-      || !Number.isInteger(lineTotalCents)
-      || lineTotalCents !== qty * priceCents
-    ) {
-      return null;
-    }
-    items.push({
-      product_id: productId,
-      line_total_cents: lineTotalCents,
-      name,
-      price_cents: priceCents,
-      qty,
-    });
-  }
-
-  return items;
-}
-
 export async function submitPortalOrderWithContext({
   formData,
   user,
@@ -91,6 +50,7 @@ export async function submitPortalOrderWithContext({
   profile: PortalCheckoutProfile | null;
   supabase: any;
 }): Promise<PortalCheckoutSubmitResult> {
+  if (formData.has('groups_json')) return submitGroupedCheckout(formData, supabase);
   const rawCartValue = String(formData.get('cart_json') ?? '[]');
   let parsedCart: unknown;
 
@@ -250,4 +210,112 @@ export async function submitPortalOrderWithContext({
   }
 
   return { type: 'redirect', location: `/portal/orders/${order.order_id}?toast=${toast}` };
+}
+
+async function submitGroupedCheckout(
+  formData: FormData,
+  supabase: Pick<Awaited<ReturnType<typeof createClient>>, 'rpc'>,
+): Promise<PortalCheckoutSubmitResult> {
+  const submissionId = String(formData.get('submission_id') ?? '').trim().toLowerCase();
+  if (!UUID_PATTERN.test(submissionId)) return { type: 'invalid_cart' };
+  const reject = (type: CheckoutFailure, locationId?: string): PortalCheckoutSubmitResult => ({
+    type, rejected: submissionId, ...(locationId ? { locationId } : {}),
+  });
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(String(formData.get('groups_json')));
+  } catch {
+    return reject('invalid_cart');
+  }
+  if (!Array.isArray(parsed) || !parsed.length || parsed.length > 100) return reject('invalid_cart');
+
+  const recurring = formData.get('is_recurring') === 'on';
+  const frequency = String(formData.get('recurring_frequency') ?? '');
+  if (recurring && (parsed.length !== 1 || !isRecurringFrequency(frequency))) return reject('invalid_cart');
+
+  const groups: (CheckoutGroup & { recurring_frequency?: string })[] = [];
+  const locationIds = new Set<string>();
+  for (const group of parsed) {
+    const locationId = typeof group?.location_id === 'string' ? group.location_id.toLowerCase() : '';
+    if (!UUID_PATTERN.test(locationId)) return reject('location_required');
+    if (locationIds.has(locationId)) return reject('location_required', locationId);
+    locationIds.add(locationId);
+    if (!group.address || typeof group.address !== 'object') return reject('location_required', locationId);
+    const { name, address1, address2, city, state, zip } = group.address;
+    if ([name, address1, address2, city, state, zip].some(field => field !== null && typeof field !== 'string')) {
+      return reject('location_required', locationId);
+    }
+    if (typeof group.notes !== 'string' || group.notes.length > 5000
+      || !Array.isArray(group.items) || !group.items.length || group.items.length > 100) {
+      return reject('invalid_cart', locationId);
+    }
+    const productIds = new Set<string>();
+    const items: CheckoutGroup['items'] = [];
+    for (const item of group.items) {
+      const productId = typeof item?.product_id === 'string' ? item.product_id.toLowerCase() : '';
+      if (!UUID_PATTERN.test(productId) || productIds.has(productId)
+        || !Number.isInteger(item.qty) || item.qty < 1 || item.qty > 9999
+        || !Number.isSafeInteger(item.price_cents) || item.price_cents < 0 || item.price_cents > 2147483647) {
+        return reject('invalid_cart', locationId);
+      }
+      productIds.add(productId);
+      items.push({ product_id: productId, qty: item.qty, price_cents: item.price_cents });
+    }
+    groups.push({
+      location_id: locationId,
+      notes: group.notes,
+      items,
+      address: { name, address1, address2, city, state, zip },
+      ...(recurring ? { recurring_frequency: frequency } : {}),
+    });
+  }
+
+  let result;
+  try {
+    result = await supabase.rpc('place_portal_checkout', { submission_id: submissionId, groups });
+  } catch {
+    console.error('[checkout] grouped placement outcome unknown', { submissionId });
+    return { type: 'checkout_error' };
+  }
+  const { data, error } = result;
+  if (error) {
+    const locationId = locationIds.has(error.details) ? error.details : undefined;
+    const message = String(error.message ?? '').toLowerCase();
+    // An existing receipt is authoritative. Never unlock a different draft
+    // under its ID, or mistake a lost response for a failed transaction.
+    if (message.includes('checkout submission changed')) return { type: 'checkout_error', conflict: submissionId };
+    if (error.code === '23514' && message.includes('customer stock unavailable')) return reject('stock_unavailable', locationId);
+    if (error.code === '22023' && /delivery (location|address)/.test(message)) return reject('location_required', locationId);
+    if (error.code === '22023' || error.code === '22003') return reject('invalid_cart', locationId);
+    console.error('[checkout] grouped placement failed', { code: error.code });
+    if (['PGRST202', '42883', '42501', '23514', '23503', '40001', '40P01'].includes(error.code)) {
+      return reject('checkout_error', locationId);
+    }
+    return { type: 'checkout_error' };
+  }
+
+  const receipt = checkoutReceiptFrom(data);
+  if (!receipt || receipt.checkout_id !== submissionId || receipt.orders.length !== groups.length) {
+    console.error('[checkout] missing or incomplete grouped receipt', { submissionId });
+    return { type: 'checkout_error' };
+  }
+  if (receipt.was_created) {
+    // The transaction queued one customer receipt and one alert per order.
+    // A provider outage must never turn a committed checkout into a cart error.
+    try {
+      waitUntil(deliverCheckoutEmails(receipt.checkout_id));
+    } catch {
+      console.error('[checkout] immediate email dispatch unavailable, queued for retry', { submissionId });
+    }
+    const lines = receipt.orders.flatMap(order => order.placed_items);
+    trackServerProductEvent('portal_order_submitted', {
+      has_recurring_schedule: !!receipt.recurring_frequency,
+      location_count: receipt.orders.length,
+      item_count: lines.length,
+      item_quantity: lines.reduce((sum, item) => sum + item.qty, 0),
+    });
+    if (receipt.recurring_frequency) trackServerProductEvent('portal_recurring_enabled', { item_count: lines.length });
+  }
+  return { type: 'redirect', location: `/portal/checkout/confirmation/${receipt.checkout_id}` };
 }

@@ -6,7 +6,7 @@ import { Minus, Plus, Trash2 } from 'lucide-react';
 import { usd } from '@/lib/utils';
 import { productCategoryLabel } from '@/lib/product-categories';
 import { useRouter } from 'next/navigation';
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import StatusToast from '@/components/status-toast';
 import { CustomerStockSummary } from '@/components/customer-stock-summary';
 import { trackProductEvent } from '@/lib/analytics';
@@ -366,66 +366,87 @@ export function ReorderButton({
   );
 }
 
-function QuantityStepper({
+export function QuantityStepper({
   item,
   onChange,
   quantityLimit,
+  contextLabel,
+  requireCorrection = false,
 }: {
   item: Item;
   onChange: (quantity: number) => void;
   quantityLimit: number;
+  contextLabel?: string;
+  requireCorrection?: boolean;
 }) {
   const [draftQuantity, setDraftQuantity] = useState(String(item.qty));
+  const [notice, setNotice] = useState('');
+  const noticeId = useId();
+  const context = contextLabel ? ' · ' + contextLabel : '';
   const cancelCommitRef = useRef(false);
 
   useEffect(() => {
     setDraftQuantity(String(item.qty));
   }, [item.qty]);
 
-  const commitDraft = () => {
+  const commitDraft = (input: HTMLInputElement) => {
     if (cancelCommitRef.current) {
       cancelCommitRef.current = false;
       return;
     }
     const parsedQuantity = Number(draftQuantity);
-    if (!draftQuantity.trim() || !Number.isFinite(parsedQuantity)) {
-      setDraftQuantity(String(item.qty));
-      return;
+    if (!input.validity.valid) {
+      const limit = parsedQuantity > quantityLimit;
+      const range = limit ? `Maximum quantity is ${quantityLimit}.` : 'Enter a whole number of 1 or more.';
+      // Never submit a different amount while a grouped checkout is being edited.
+      if (requireCorrection) {
+        setNotice(range);
+        return;
+      }
+      setNotice(limit ? `Quantity limited to ${quantityLimit}.` : `Kept ${item.qty}. ${range}`);
+      if (!limit) {
+        setDraftQuantity(String(item.qty));
+        return;
+      }
+    } else {
+      setNotice('');
     }
-
     const nextQuantity = Math.min(quantityLimit, Math.max(1, Math.trunc(parsedQuantity)));
     setDraftQuantity(String(nextQuantity));
     if (nextQuantity !== item.qty) onChange(nextQuantity);
   };
 
   return (
-    <div className="quantity-stepper" role="group" aria-label={`${item.name} quantity in order`}>
+    <div className="quantity-stepper" role="group" aria-label={`${item.name} quantity in order${context}`}>
       <button
-        aria-label={`Decrease ${item.name} quantity`}
+        aria-label={`Decrease ${item.name} quantity${context}`}
         className="quantity-stepper-button"
         type="button"
-        onClick={() => onChange(item.qty - 1)}
+        onClick={() => { setNotice(''); onChange(item.qty - 1); }}
       >
         <Minus size={18} aria-hidden="true" />
       </button>
       <input
-        aria-label={`Quantity for ${item.name}`}
+        aria-label={`Quantity for ${item.name}${context}`}
+        aria-describedby={notice ? noticeId : undefined}
         className="quantity-stepper-input"
         inputMode="numeric"
         max={quantityLimit}
         min={1}
         step={1}
+        required
         type="number"
         value={draftQuantity}
         onFocus={(event) => event.currentTarget.select()}
-        onBlur={commitDraft}
-        onChange={(event) => setDraftQuantity(event.target.value)}
+        onBlur={event => commitDraft(event.currentTarget)}
+        onChange={(event) => { setNotice(''); setDraftQuantity(event.target.value); }}
         onKeyDown={(event) => {
           // Enter commits the edit. Only the explicit Place order action submits checkout.
           if (event.key === 'Enter' || event.key === 'Escape') {
             event.preventDefault();
             if (event.key === 'Escape') {
               cancelCommitRef.current = true;
+              setNotice('');
               setDraftQuantity(String(item.qty));
             }
             event.currentTarget.blur();
@@ -433,14 +454,15 @@ function QuantityStepper({
         }}
       />
       <button
-        aria-label={`Increase ${item.name} quantity`}
+        aria-label={`Increase ${item.name} quantity${context}`}
         className="quantity-stepper-button is-positive"
         type="button"
         disabled={item.qty >= quantityLimit}
-        onClick={() => onChange(item.qty + 1)}
+        onClick={() => { setNotice(''); onChange(item.qty + 1); }}
       >
         <Plus size={18} aria-hidden="true" />
       </button>
+      {notice && <span id={noticeId} className="quantity-notice" role="alert">{notice}</span>}
     </div>
   );
 }

@@ -11,6 +11,12 @@ const rows: AdminOrderRow[] = Array.from({ length: 15 }, (_, index) => ({
 const defaults = { sort: 'newest', kind: 'all', query: '', status: '', notesOnly: false };
 
 describe('admin order queue', () => {
+  it('finds orders by their saved delivery name or street', () => {
+    const deliveries = [{ ...rows[0], recipient: 'Lakeside', address: '416 Mill St' }, rows[1]];
+    for (const query of ['LAKESIDE', '416 Mill']) {
+      expect(filterOrderQueue(deliveries, { ...defaults, query })).toEqual([deliveries[0]]);
+    }
+  });
   it.each([['grounD', 0], ['receiving', 1], ['Center 2', 2], ['buyer3@', 3], ['#ID-4', 4], ['#654', 5]])(
     'searches the entire list before slicing pages for %s', (query, index) => {
       const matches = filterOrderQueue(rows, { ...defaults, query });

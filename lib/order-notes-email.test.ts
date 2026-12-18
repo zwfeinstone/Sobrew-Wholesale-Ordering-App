@@ -7,6 +7,11 @@ describe('delivery notes in email', () => {
     expect(result.text).toContain(notes);
     expect(result.html).toContain('Use &lt;receiving&gt; &amp; side door');
   });
+  it('labels the destination in both shipment formats', () => {
+    const destination = 'South <Annex> · 81 Main St';
+    expect(buildShippedEmailText([], [], { destination })).toContain(destination);
+    expect(buildShippedEmailContent([], [], { destination })).toContain('South &lt;Annex&gt; · 81 Main St');
+  });
   it('preserves notes in both shipment formats', () => {
     expect(buildShippedEmailText([],[],{notes})).toContain(notes);
     expect(buildShippedEmailContent([],[],{notes})).toContain('Use &lt;receiving&gt; &amp; side door');

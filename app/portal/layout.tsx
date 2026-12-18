@@ -21,6 +21,7 @@ export default async function PortalLayout({ children }: { children: React.React
             <span>Sobrew<small>Wholesale</small></span>
           </Link>
           <PortalMobileNav
+            centerId={profile.center_id ?? user.id}
             storageKey={cartStorageKeyForUser(user.id)}
             accountName={accountName}
             isAdmin={Boolean(profile.is_admin)}

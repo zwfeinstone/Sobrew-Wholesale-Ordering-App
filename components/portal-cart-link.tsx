@@ -4,9 +4,11 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { ShoppingBag } from 'lucide-react';
 import { useCart } from '@/components/cart-client';
+import { useLocationCartCount } from '@/components/location-cart';
 
-export function PortalCartLink({ storageKey }: { storageKey: string }) {
-  const { itemCount } = useCart(storageKey);
+export function PortalCartLink({ storageKey, centerId }: { storageKey: string; centerId?: string }) {
+  const { itemCount: singleCount } = useCart(storageKey);
+  const itemCount = useLocationCartCount(storageKey, centerId) || singleCount;
   const pathname = usePathname();
   const active = pathname === '/portal/cart' || pathname === '/portal/checkout';
 

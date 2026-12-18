@@ -367,6 +367,7 @@ async function shipOrder(formData: FormData) {
         manualTrackingRows,
         {
           customerName: orderCenter?.name ?? orderProfile?.full_name,
+          destination: [order.shipping_name, orderAddressLabel(order)].filter(Boolean).join(' · '),
           orderId: id,
           shippedAt,
           notes: order.notes,

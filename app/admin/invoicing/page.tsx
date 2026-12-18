@@ -139,6 +139,7 @@ type InvoiceQueueCenter = {
 
 type InvoiceQueueOrder = {
   archived_at?: string | null;
+  checkout_id?: string | null;
   centers?: InvoiceQueueCenter | InvoiceQueueCenter[] | null;
   created_at: string | null;
   id: string;
@@ -1237,6 +1238,32 @@ export default async function AdminInvoicingPage(props: { searchParams?: Promise
   );
 }
 
+async function loadInvoiceQueue(supabase: Awaited<ReturnType<typeof createClient>>, view: InvoicingView, startIso: string) {
+  const load = (withCheckoutId: boolean) => {
+    const query = view !== 'queue'
+      ? supabase.from('orders').select(INVOICE_QUEUE_SUMMARY_SELECT)
+      : withCheckoutId
+        ? supabase.from('orders').select(`checkout_id,${INVOICE_ORDER_SELECT}`)
+        : supabase.from('orders').select(INVOICE_ORDER_SELECT);
+    return query
+      .eq('order_source', 'portal')
+      .eq('status', 'Shipped')
+      .neq('order_kind', PROSPECTING_SAMPLE_ORDER_KIND)
+      .in('invoice_status', ['not_invoiced', 'invoicing', 'invoice_error'])
+      .gte('created_at', startIso)
+      .order('shipped_at', { ascending: true, nullsFirst: false })
+      .order('created_at', { ascending: true });
+  };
+  const result = await load(true);
+  // Pre-migration databases have no grouped orders. Only fall back for this
+  // specific missing field, keeping the same order filters in both queries.
+  const error = result.error;
+  if (view === 'queue' && error && ['42703', 'PGRST204'].includes(error.code) && error.message.includes('checkout_id')) {
+    return load(false);
+  }
+  return result;
+}
+
 async function InvoicingContent({ activeView, canInvoice, errorDetail, quickBooksStatus }: {
   activeView: InvoicingView;
   canInvoice: boolean;
@@ -1251,16 +1278,7 @@ async function InvoicingContent({ activeView, canInvoice, errorDetail, quickBook
     activeView === 'products' ? getQuickBooksActiveItems() : Promise.resolve({ error: null, items: [], truncated: false }),
     activeView === 'customers' ? getQuickBooksActiveCustomers() : Promise.resolve({ customers: [], error: null, truncated: false }),
     activeView === 'queue' || activeView === 'sales-tax' ? getQuickBooksSalesTaxSettings() : Promise.resolve({ states: [] }),
-    (activeView === 'queue'
-      ? supabase.from('orders').select(INVOICE_ORDER_SELECT)
-      : supabase.from('orders').select(INVOICE_QUEUE_SUMMARY_SELECT))
-      .eq('order_source', 'portal')
-      .eq('status', 'Shipped')
-      .neq('order_kind', PROSPECTING_SAMPLE_ORDER_KIND)
-      .in('invoice_status', ['not_invoiced', 'invoicing', 'invoice_error'])
-      .gte('created_at', startIso)
-      .order('shipped_at', { ascending: true, nullsFirst: false })
-      .order('created_at', { ascending: true }),
+    loadInvoiceQueue(supabase, activeView, startIso),
     (activeView === 'sent'
       ? supabase.from('orders').select(INVOICE_ORDER_SELECT)
       : supabase.from('orders').select(INVOICE_ARCHIVE_SUMMARY_SELECT))

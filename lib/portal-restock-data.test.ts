@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { CustomerStockBalance } from '@/lib/customer-stock';
 import {
-  buildRecentOrderSummary, buildRecurringSummary, buildRestockProducts, type PortalProductRow, type RecentOrderRow,
+  buildRecentOrderSummary, buildRecurringSummary, buildRestockProducts, fillEmptyLocationDrafts, locationOrderPreviews,
+  type PortalProductRow, type RecentOrderRow,
 } from '@/lib/portal-restock-data';
+import { locationCartSummary } from '@/lib/location-cart';
 
 const catalog: PortalProductRow[] = [
   {
@@ -14,6 +16,40 @@ const catalog: PortalProductRow[] = [
     current_price_cents: 1500,
   },
 ];
+
+describe('Use last orders', () => {
+  const sites = Array.from({ length: 17 }, (_, i) => ({
+    id: 'site-' + i, name: 'Site ' + i, address1: null, address2: null, city: null, state: null, zip: null,
+  }));
+  const coffee = { product_id: 'coffee', name: 'Sunrise Blend', price_cents: 1500 };
+  const tea = { product_id: 'tea', name: 'Tea', price_cents: 2000 };
+  const previous = (id: number, product_id: string) => ({ location_id: 'site-' + id, items: [{ product_id, qty: 2 }] });
+
+  it('previews each empty active destination at current prices and preserves draft items and notes', () => {
+    const drafts = [
+      { locationId: 'site-0', items: [{ ...tea, qty: 5 }], notes: 'Side door' },
+      { locationId: 'site-16', items: [], notes: 'Keep dry' },
+    ];
+    const orders = [previous(16, 'coffee'), previous(18, 'tea'), previous(0, 'coffee'), previous(4, 'tea')];
+    const previews = locationOrderPreviews(sites, drafts, orders, [tea, coffee]);
+    expect(previews.map(row => [row.location.id, row.subtotalCents])).toEqual([['site-4', 4000], ['site-16', 3000]]);
+    const next = fillEmptyLocationDrafts(drafts, previews, new Set(['site-16', 'site-0']));
+    expect(next).toEqual([drafts[0], { locationId: 'site-16', items: [{ ...coffee, qty: 2 }], notes: 'Keep dry' }]);
+    expect(drafts[1].items).toHaveLength(0);
+    expect(fillEmptyLocationDrafts(next, previews, new Set(['site-16']))).toEqual(next);
+  });
+
+  it('skips unavailable items and reports a shared shortage without redistributing quantities', () => {
+    const stock = { allocation_id: 'lot', product_id: 'coffee', initial_quantity: 3, available_quantity: 3, reserved_quantity: 0, on_hand_quantity: 3 };
+    const products = [{ ...coffee, customer_stock: stock }, { ...tea, customer_stock: { ...stock, product_id: 'tea', available_quantity: 0, allocation_id: 'tea-lot' } }];
+    const orders = [previous(0, 'coffee'), previous(1, 'coffee'), previous(2, 'tea'), previous(3, 'retired')];
+    const previews = locationOrderPreviews(sites, [], orders, products);
+    expect(previews.map(row => row.unavailable)).toEqual([0, 0, 2, 2]);
+    const next = fillEmptyLocationDrafts([], previews, new Set(sites.map(site => site.id)));
+    expect(next.map(draft => draft.items[0].qty)).toEqual([2, 2]);
+    expect(locationCartSummary(next, products, sites).issues.join(' ')).toContain('4 requested, 3 available');
+  });
+});
 
 function buildOrderPreview(input: {
   productRows: PortalProductRow[];

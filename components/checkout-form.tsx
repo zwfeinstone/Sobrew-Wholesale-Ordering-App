@@ -12,8 +12,11 @@ import {
   type CartProductSnapshot,
 } from '@/components/cart-client';
 import CheckoutSubmitButton from '@/components/checkout-submit-button';
+import LocationCheckout from '@/components/location-checkout';
+import { useHasLocationDraft } from '@/components/location-cart';
 import { CustomerStockRefresh } from '@/components/customer-stock-refresh';
 import { cartExceedsAvailableStock } from '@/lib/cart';
+import { locationCartKey } from '@/lib/location-cart';
 import { ArrowLeft, ArrowUpRight, Calendar, Check, MapPin, ReceiptText, RefreshCw } from 'lucide-react';
 import { usd } from '@/lib/utils';
 import { trackProductEvent } from '@/lib/analytics';
@@ -31,7 +34,11 @@ import {
   type RecurringFrequency,
 } from '@/lib/recurring';
 
-type CheckoutFormProps = {
+export type CheckoutFormProps = {
+  centerId?: string;
+  rejected?: string;
+  problemLocation?: string;
+  conflict?: string;
   actionUrl: string;
   cartStorageKey: string;
   initialToast: '' | 'invalid_cart' | 'checkout_error' | 'location_required' | 'stock_unavailable';
@@ -67,7 +74,31 @@ function checkoutErrorMessage(initialToast: CheckoutFormProps['initialToast']) {
   return '';
 }
 
-export default function CheckoutForm({ actionUrl, cartStorageKey, initialToast, locations, products }: CheckoutFormProps) {
+export default function CheckoutForm(props: CheckoutFormProps) {
+  const hasDrafts = useHasLocationDraft(props.cartStorageKey, props.centerId);
+  const { itemCount: singleItems } = useCart(props.cartStorageKey);
+  const groupedKey = props.centerId && locationCartKey(props.cartStorageKey, props.centerId);
+  const [editingKey, setEditingKey] = useState<string>();
+  // Retain the review and its Undo control after removing the final draft,
+  // even if the company now has only one active destination.
+  useEffect(() => {
+    if (hasDrafts) setEditingKey(groupedKey);
+    else if (singleItems) setEditingKey(undefined);
+  }, [groupedKey, hasDrafts, singleItems]);
+  const [legacyRetry, setLegacyRetry] = useState(false);
+  useEffect(() => {
+    try {
+      setLegacyRetry(readCheckoutSubmission(localStorage, props.cartStorageKey)?.status === 'submitted');
+    } catch { /* The order form handles unavailable storage. */ }
+  }, [props.cartStorageKey]);
+  const editing = groupedKey === editingKey && !singleItems;
+  if (props.centerId && (hasDrafts || editing || (props.locations.length > 1 && !legacyRetry))) {
+    return <LocationCheckout {...props} centerId={props.centerId} />;
+  }
+  return <SingleCheckoutForm {...props} />;
+}
+
+function SingleCheckoutForm({ actionUrl, cartStorageKey, initialToast, locations, products }: CheckoutFormProps) {
   const router = useRouter();
   const [submissionId, setSubmissionId] = useState('');
   const [clientError, setClientError] = useState('');
@@ -162,6 +193,14 @@ export default function CheckoutForm({ actionUrl, cartStorageKey, initialToast, 
       event.preventDefault();
       return;
     }
+    // A quantity may have been capped when the buyer clicked Place order.
+    // Give them a chance to review that change before accepting a smaller order.
+    const adjusted = event.currentTarget.querySelector<HTMLInputElement>('.quantity-stepper-input[aria-describedby]');
+    if (adjusted) {
+      event.preventDefault();
+      adjusted.focus();
+      return;
+    }
     try {
       const currentItems = readCartItems(cartStorageKey);
       if (!currentItems.length) {
@@ -220,7 +259,7 @@ export default function CheckoutForm({ actionUrl, cartStorageKey, initialToast, 
       <input type="hidden" name="submission_id" value={submissionId} />
 
       <header className="review-heading">
-        <Link href="/portal" className="portal-text-link"><ArrowLeft size={18} aria-hidden="true" /> Continue shopping</Link>
+        <Link href="/portal" className="portal-text-link" onClick={() => rememberReview(submissionId)}><ArrowLeft size={18} aria-hidden="true" /> Continue shopping</Link>
         <h1 className="portal-title">Review order</h1>
       </header>
       {errorMessage ? <div className="checkout-critical-alert" role="alert">{errorMessage}</div> : null}

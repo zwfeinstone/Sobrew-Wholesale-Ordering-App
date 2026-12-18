@@ -6,6 +6,8 @@ const state = vi.hoisted(() => ({
   canEdit: true,
   authorize: vi.fn(),
   billing: vi.fn(),
+  reconcile: vi.fn(),
+  checkoutColumnError: null as { code: string; message: string } | null,
   revalidate: vi.fn(),
 }));
 vi.mock('next/navigation', () => ({ redirect: (url: string) => { throw new Error(`REDIRECT ${url}`); } }));
@@ -21,7 +23,7 @@ vi.mock('@/lib/quickbooks', () => ({
   getQuickBooksConnectionStatus: async () => ({ connected: true, grantedScopes: ['com.intuit.quickbooks.payment'], missingConfig: [] }),
   getQuickBooksSalesTaxSettings: async () => ({ states: [] }),
   getQuickBooksSavedPaymentMethodLookups: async () => [],
-  reconcileQuickBooksPaidInvoicesForOrders: async () => ({ error: null, reconciled: [] }),
+  reconcileQuickBooksPaidInvoicesForOrders: state.reconcile,
   buildQuickBooksReceivablesSummary: () => ({ unpaidCents: 0, overdueCents: 0, paidCents: 0 }),
   buildQuickBooksCustomerMatches: () => [],
   normalizeQuickBooksSavedPaymentMethodType: (type: string) => type || null,
@@ -32,8 +34,9 @@ vi.mock('@/lib/quickbooks', () => ({
 class Query {
   private filters: Array<(order: Record<string, any>) => boolean> = [];
   private singleRow = false;
+  private hasCheckoutId = false;
   constructor(private table: string) {}
-  select() { return this; }
+  select(fields: string) { this.hasCheckoutId = fields.includes('checkout_id'); return this; }
   eq(key: string, value: unknown) { this.filters.push((order) => order[key] === value); return this; }
   neq(key: string, value: unknown) { this.filters.push((order) => order[key] !== value); return this; }
   in(key: string, values: unknown[]) { this.filters.push((order) => values.includes(order[key])); return this; }
@@ -41,8 +44,13 @@ class Query {
   order() { return this; }
   limit() { return this; }
   single() { this.singleRow = true; return this; }
-  then(resolve: (result: { data: unknown; error: null }) => unknown) {
-    const rows = this.table === 'orders' && this.filters.every((filter) => filter(state.order)) ? [{ ...state.order }] : [];
+  then(resolve: (result: { data: unknown; error: typeof state.checkoutColumnError }) => unknown) {
+    if (this.hasCheckoutId && state.checkoutColumnError) {
+      return Promise.resolve({ data: null, error: state.checkoutColumnError }).then(resolve);
+    }
+    const order = { ...state.order };
+    if (!this.hasCheckoutId) delete order.checkout_id;
+    const rows = this.table === 'orders' && this.filters.every((filter) => filter(order)) ? [order] : [];
     return Promise.resolve({ data: this.singleRow ? rows[0] ?? null : rows, error: null }).then(resolve);
   }
 }
@@ -91,6 +99,8 @@ function form() {
 beforeEach(() => {
   vi.clearAllMocks();
   state.canEdit = true;
+  state.checkoutColumnError = null;
+  state.reconcile.mockResolvedValue({ error: null, reconciled: [] });
   state.order = {
     id: 'order-1', status: 'Shipped', order_kind: 'wholesale', order_source: 'portal', archived_at: null,
     created_at: '2026-09-30T10:00:00Z', shipped_at: '2026-09-30T12:00:00Z', subtotal_cents: 2400,
@@ -106,6 +116,25 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); });
 
 describe('automatic invoice retry action', () => {
+  it('passes the checkout link to paid invoice reconciliation', async () => {
+    state.order.checkout_id = 'customer-checkout';
+    await retryForm();
+    expect(state.reconcile).toHaveBeenCalledWith([expect.objectContaining({ checkout_id: 'customer-checkout' })]);
+  });
+
+  it.each(['42703', 'PGRST204'])('keeps the queue available before the checkout migration (%s)', async code => {
+    state.checkoutColumnError = { code, message: 'column orders.checkout_id does not exist' };
+    await retryForm();
+    expect(state.reconcile).toHaveBeenCalledWith([expect.objectContaining({ id: state.order.id })]);
+  });
+
+  it('does not drop checkout IDs to work around unrelated database errors', async () => {
+    state.order.checkout_id = 'customer-checkout';
+    state.checkoutColumnError = { code: '42501', message: 'permission denied for column checkout_id' };
+    await findRetryForm(await InvoicingPage({ searchParams: Promise.resolve({}) }));
+    expect(state.reconcile).toHaveBeenCalledWith([]);
+  });
+
   it('keeps Shopify orders out of the invoicing queue', async () => {
     state.order.order_source = 'shopify';
     const retry = await findRetryForm(await InvoicingPage({ searchParams: Promise.resolve({}) }));

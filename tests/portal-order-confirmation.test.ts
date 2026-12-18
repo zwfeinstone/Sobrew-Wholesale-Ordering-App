@@ -177,6 +177,7 @@ describe('customer order confirmation', () => {
     const html = await renderOrder(toast);
 
     expect(html).not.toContain('Order placed');
+    expect(html).toContain('Receiving team, 123 Recovery Way, Suite 2, St. Augustine, FL, 32084');
     expect(html).toContain('Reorder &amp; review');
     expect(fixture.clearCart).not.toHaveBeenCalled();
     expect(fixture.reorder).toHaveBeenCalledOnce();

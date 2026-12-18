@@ -1,4 +1,5 @@
 import { createRoot } from 'react-dom/client';
+import Image from 'next/image';
 import CheckoutForm from '@/components/checkout-form';
 import OrderConfirmation from '@/components/order-confirmation';
 import { ClearCart, readCartItems, saveCartItems } from '@/components/cart-client';
@@ -8,6 +9,9 @@ import { OrderNotes } from '@/components/order-notes';
 import { readCheckoutSubmission, resolveCheckoutSubmission } from '@/lib/checkout-submission';
 import type { CartItem, CartProductSnapshot } from '@/lib/cart';
 import { PortalMobileNav } from '@/components/portal-mobile-nav';
+import { CheckoutReceiptView } from '@/components/checkout-receipt';
+import { receiptForSubmission } from '../support/checkout-receipt';
+import { LocationReorder } from '@/components/location-reorder';
 import '@/app/globals.css';
 import '@/app/workspace.css';
 import '@/app/brand.css';
@@ -32,6 +36,20 @@ const cartStorageKey = 'sobrew-cart:fixture-customer';
 const otherCartStorageKey = 'sobrew-cart:another-customer';
 const orderId = '4a13baf3-1111-4111-8111-111111111111';
 const query = new URLSearchParams(location.search);
+if (query.has('stress')) localStorage.setItem('fixture-stress', query.get('stress')!);
+const stress = localStorage.getItem('fixture-stress') === '1';
+if (query.has('locations')) localStorage.setItem('fixture-locations', query.get('locations')!);
+const locationCount = Number(localStorage.getItem('fixture-locations') || 0);
+const centerId = 'fixture-center';
+const locations = Array.from({ length: locationCount }, (_, index) => ({
+  id: '77777777-7777-4777-8777-' + String(index + 1).padStart(12, '0'),
+  name: ['Downtown', 'West End', 'Riverside'][index] ?? `Branch ${index + 1}`,
+  address1: `${index + 1} Main Street`, address2: null, city: 'Nashville', state: 'TN', zip: '37201',
+  ...(stress && index === 0 ? {
+    name: 'West Nashville Behavioral Health & Recovery Center — Women’s Residential Services',
+    address1: '1847 Doctor Martin Luther King Junior Boulevard', address2: 'Building 12, Suite 275, Receiving Entrance',
+  } : {}),
+}));
 const sharedStock = query.get('shared_stock') === '1';
 const heldStock = query.get('held_stock') === '1' || sharedStock;
 const product: CartProductSnapshot = { product_id: '22222222-2222-4222-8222-222222222222', name: sharedStock ? 'Custom 8-ounce bags - Ground' : heldStock ? 'Custom 8-ounce bags' : 'Meeting Coffee Medium Roast Ground - 5 lb', price_cents: heldStock ? 0 : 4000 };
@@ -44,6 +62,20 @@ const regularCatalog = [
   { product_id: 'mental', name: 'Mental Twist', description: 'Light roast · 5 lb', price_cents: 4600 },
 ].map(row => ({ ...row, category: 'whole_bean', image_url: null }));
 const regularOrder = [{ ...regularCatalog[0], qty: 2 }, { ...regularCatalog[1], qty: 1 }];
+const companyCatalog = ['House blend', 'Espresso', 'Black tea', 'Decaf filter packs', 'Green tea', 'Medium roast K-Cups', 'Breakfast blend',
+  ...(stress ? Array.from({ length: 35 }, (_, i) => `Colombian single origin coffee, individually wrapped filter packs · Box ${i + 1}`) : [])]
+  .map((name, i) => ({
+    name, product_id: '22222222-2222-4222-8222-' + String(i + 1).padStart(12, '0'),
+    price_cents: (i + 1) * 1000, image_url: null, category: i === 2 || i === 4 ? 'tea' : 'whole_bean', description: 'Wholesale pack',
+    ...(query.has('limited') && i < 2 ? { customer_stock: {
+      allocation_id: 'shared', product_id: '22222222-2222-4222-8222-' + String(i + 1).padStart(12, '0'),
+      initial_quantity: 10, available_quantity: Number(query.get('limited')), on_hand_quantity: 10,
+      reserved_quantity: 10 - Number(query.get('limited')), shared_product_count: 2,
+    } } : {}),
+  }));
+const lastOrders = locations.map((loc, i) => ({
+  location_id: loc.id, items: companyCatalog.map((entry, j) => ({ product_id: entry.product_id, qty: i + j + 1 })),
+}));
 const fromGuide = !heldStock && (location.pathname === '/portal' || localStorage.getItem('regular-fixture') === '1');
 if (fromGuide) localStorage.setItem('regular-fixture', '1');
 const products = fromGuide ? regularCatalog : sharedStock ? [product, wholeProduct] : [product];
@@ -57,11 +89,13 @@ const shipping = {
   shipping_zip: '32084',
 };
 const isConfirmation = location.pathname.startsWith('/portal/orders/');
+const checkoutId = location.pathname.match(/^\/portal\/checkout\/confirmation\/([^/]+)$/)?.[1] ?? query.get('confirmed');
+const receipt = checkoutId && sessionStorage.getItem('receipt:' + checkoutId);
 const recurringStatus = query.get('recurring') === 'error' ? 'error' : query.get('recurring') === 'created' ? 'created' : 'none';
 
 // Seed once so reloading a completed receipt never manufactures a fresh cart.
 if (!localStorage.getItem('checkout-fixture-initialized')) {
-  saveCartItems(cartStorageKey, fromGuide ? regularOrder : items);
+  saveCartItems(cartStorageKey, locationCount ? (query.has('legacy') ? [{ ...companyCatalog[0], qty: 3 }] : []) : fromGuide ? regularOrder : items);
   saveCartItems(otherCartStorageKey, [{ ...product, qty: 2 }]);
   localStorage.setItem('checkout-fixture-initialized', '1');
 }
@@ -90,8 +124,15 @@ document.addEventListener('submit', (event) => {
   event.preventDefault();
   const data = Object.fromEntries(Array.from(new FormData(event.target).entries(), ([name, value]) => [name, String(value)]));
   window.checkoutFixture.calls.push(data);
+  if (data.groups_json && !sessionStorage.getItem('receipt:' + data.submission_id)) {
+    sessionStorage.setItem('receipt:' + data.submission_id, JSON.stringify(receiptForSubmission(centerId, data, companyCatalog)));
+  }
   sessionStorage.setItem('checkout-fixture-accepted-posts', String(Number(sessionStorage.getItem('checkout-fixture-accepted-posts') || 0) + 1));
   window.checkoutFixture.completeOrder = () => {
+    if (data.groups_json) {
+      location.assign('/portal/checkout/confirmation/' + data.submission_id);
+      return;
+    }
     const params = new URLSearchParams({ submission_id: data.submission_id, toast: 'order_placed' });
     if (data.is_recurring === 'on') params.set('recurring', 'created');
     location.assign(`/portal/orders/${orderId}?${params}`);
@@ -103,16 +144,30 @@ createRoot(document.getElementById('fixture-root')!).render(
     <header className="portal-header">
       <div className="portal-header-inner">
         <a href="/portal" className="portal-wordmark" aria-label="Sobrew Ordering · Restock">
-          <img src="/sobrew-logo.png" alt="" width={64} height={64} />
+          <Image src="/sobrew-logo.png" alt="" width={64} height={64} sizes="(max-width: 640px) 44px, 56px" priority />
           <span>Sobrew<small>Wholesale</small></span>
         </a>
-        <PortalMobileNav storageKey={cartStorageKey} accountName={shipping.shipping_name} isAdmin={false}>
+        <PortalMobileNav storageKey={cartStorageKey} centerId={centerId} accountName={shipping.shipping_name} isAdmin={false}>
           <button type="button">Log out</button>
         </PortalMobileNav>
       </div>
     </header>
     <main className="portal-main">
-      {isConfirmation ? (
+      {receipt ? (
+        <CheckoutReceiptView storageKey={cartStorageKey} receipt={JSON.parse(receipt)} />
+      ) : locationCount && location.pathname === '/portal/orders' ? (
+        <LocationReorder storageKey={cartStorageKey} centerId={centerId} products={companyCatalog} locations={locations}
+          locationId={query.has('inactive') ? 'removed' : locations[0].id} items={[{ ...companyCatalog[2], qty: 2 }]}
+          unavailable={0} className="btn-primary" />
+      ) : locationCount && location.pathname === '/portal' ? (
+        <PortalRestockWorkspace cartStorageKey={cartStorageKey} centerId={centerId} products={companyCatalog} locations={locations} lastOrders={lastOrders} centerName="Company" />
+      ) : locationCount ? (
+        <CheckoutForm
+          actionUrl="/portal/checkout/submit" cartStorageKey={cartStorageKey} centerId={centerId}
+          products={companyCatalog} locations={locations} rejected={query.get('rejected') ?? undefined}
+          initialToast={query.has('rejected') ? 'location_required' : ''}
+        />
+      ) : isConfirmation ? (
         <div className="space-y-6">
           <ClearCart storageKey={cartStorageKey} submissionId={query.get('submission_id')} orderId={orderId} />
           <OrderConfirmation orderId={orderId} createdAt={fromGuide ? "2026-12-14T16:00:00Z" : "2026-09-30T15:59:00Z"} subtotalCents={fromGuide ? 13200 : 16000} itemCount={fromGuide ? 3 : 4} recurringStatus={recurringStatus} shipping={shipping} />

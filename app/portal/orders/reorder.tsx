@@ -1,18 +1,23 @@
 import 'server-only';
 
 import { Suspense } from 'react';
-import { ReorderButton } from '@/components/cart-client';
+import { LocationReorder } from '@/components/location-reorder';
 import { getCenterCartProducts } from '@/lib/center-cart-products';
 import type { createClient } from '@/lib/supabase/server';
 
 type SavedLine = { product_id: string | null; product_name_snapshot: string | null; qty: number };
 type Catalog = ReturnType<typeof loadReorderCatalog>;
-type ReorderProps = { catalog: Catalog; lines: SavedLine[]; storageKey: string; className: string };
+type ReorderProps = { catalog: Catalog; locationId: string | null; lines: SavedLine[]; storageKey: string; className: string };
 
 export async function loadReorderCatalog(supabase: Awaited<ReturnType<typeof createClient>>, centerId: string) {
   try {
-    const products = await getCenterCartProducts(supabase, centerId);
-    return { products, byId: new Map(products.map((product) => [product.product_id, product])) };
+    const [products, { data, error }] = await Promise.all([
+      getCenterCartProducts(supabase, centerId),
+      supabase.from('center_locations').select('id,name,address1,address2,city,state,zip').eq('center_id', centerId).eq('is_active', true),
+    ]);
+    if (error) throw error;
+    const locations = (data ?? []).sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+    return { products, locations, centerId, byId: new Map(products.map((product) => [product.product_id, product])) };
   } catch {
     // A temporary pricing or stock outage shouldn't hide saved orders.
     console.error('[order-history] Unable to check current reorder availability.');
@@ -39,15 +44,16 @@ export function SavedOrderLines({ lines, catalog }: { lines: SavedLine[]; catalo
   return <Suspense fallback={saved}><LegacyItemLabels lines={lines} catalog={catalog} /></Suspense>;
 }
 
-async function ReorderAction({ catalog, lines, storageKey, className }: ReorderProps) {
+async function ReorderAction({ catalog, locationId, lines, storageKey, className }: ReorderProps) {
   const current = await catalog;
   if (!current) return <span className="text-sm text-slate-600">Reorder temporarily unavailable</span>;
   const items = lines.flatMap(({ product_id, qty }) => {
     const product = product_id && current.byId.get(product_id);
-    if (!product) return [];
+    if (!product || (product.customer_stock && product.customer_stock.available_quantity <= 0)) return [];
     return [{ product_id: product.product_id, name: product.name, price_cents: product.price_cents, qty }];
   });
-  return <ReorderButton products={current.products} items={items} storageKey={storageKey} label="Reorder & review" className={className} />;
+  return <LocationReorder centerId={current.centerId} locations={current.locations} products={current.products}
+    items={items} locationId={locationId} unavailable={lines.length - items.length} storageKey={storageKey} className={className} />;
 }
 
 export function OrderReorder(props: ReorderProps) {

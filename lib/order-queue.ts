@@ -21,7 +21,7 @@ export function filterOrderQueue(orders: AdminOrderRow[], filters: QueueFilters)
     if (kind === 'shopify' && order.source !== 'shopify') return false;
     if (kind === 'sample' && order.kind !== 'prospecting_sample') return false;
     if (kind === 'wholesale' && (order.kind === 'prospecting_sample' || order.source === 'shopify')) return false;
-    return !search || [order.id, order.shopifyOrderName, order.customerName, order.email, order.notes, ...order.items].join(' ').toLowerCase().includes(search);
+    return !search || [order.id, order.shopifyOrderName, order.customerName, order.recipient, order.address, order.email, order.notes, ...order.items].join(' ').toLowerCase().includes(search);
   }).sort((a, b) => sort === 'value' ? b.subtotal - a.subtotal : (sort === 'oldest' ? 1 : -1) * a.createdAt.localeCompare(b.createdAt));
 }
 

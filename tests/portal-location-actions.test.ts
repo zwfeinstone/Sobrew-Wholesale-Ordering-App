@@ -100,7 +100,7 @@ describe('customer delivery location actions', () => {
     });
     expect(state.update).not.toHaveBeenCalled();
     expect(state.adminFrom).not.toHaveBeenCalled();
-    expect(state.revalidate.mock.calls.map(([path]) => path)).toEqual(['/portal/settings', '/portal/cart', '/portal/checkout']);
+    expect(state.revalidate.mock.calls.map(([path]) => path)).toEqual(['/portal/settings', '/portal/cart', '/portal/checkout', '/portal']);
   });
 
   it('updates only an active location belonging to the authenticated customer', async () => {
@@ -116,7 +116,7 @@ describe('customer delivery location actions', () => {
     ]));
     expect(state.insert).not.toHaveBeenCalled();
     expect(state.adminFrom).not.toHaveBeenCalled();
-    expect(state.revalidate.mock.calls.map(([path]) => path)).toEqual(['/portal/settings', '/portal/cart', '/portal/checkout']);
+    expect(state.revalidate.mock.calls.map(([path]) => path)).toEqual(['/portal/settings', '/portal/cart', '/portal/checkout', '/portal']);
   });
 
   it.each([

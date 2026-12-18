@@ -3,6 +3,8 @@ import 'server-only';
 import { randomUUID } from 'node:crypto';
 import { Resend, type Attachment } from 'resend';
 import { INVOICE_AUDIT_CC } from '@/lib/invoice-email-recipients';
+import { checkoutBillingDescription, checkoutDestination, checkoutSubtotal, noAdditionalInvoice, type CheckoutReceipt } from '@/lib/portal-checkout';
+import { labelForRecurringFrequency } from '@/lib/recurring';
 import { normalizeShipmentTrackingLines, type ShipmentTrackingLine } from '@/lib/shipment-tracking';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { usd } from '@/lib/utils';
@@ -68,6 +70,7 @@ type WelcomeEmailPayload = {
 };
 
 type ShippedEmailContext = {
+  destination?: string | null;
   notes?: string | null;
   customerName?: string | null;
   orderId?: string | null;
@@ -393,7 +396,8 @@ function buildOrderHtml(payload: OrderEmailPayload) {
     .map((i) => `<tr><td>${escapeHtml(i.name)}</td><td>${i.qty}</td><td>${usd(i.price)}</td><td>${usd(i.line)}</td></tr>`)
     .join('');
 
-  return `<h2>Order ${payload.orderId}</h2><p>${payload.customerName} (${payload.customerEmail})</p><table><tr><th>Item</th><th>Qty</th><th>Unit</th><th>Total</th></tr>${rows}</table><p>Subtotal: ${usd(payload.subtotalCents)}</p>${orderNotesHtml(payload.notes)}`;
+  const destination = checkoutDestination(payload.shipping);
+  return `<h2>Order ${escapeHtml(payload.orderId)}</h2><p>${escapeHtml(payload.customerName)} (${escapeHtml(String(payload.customerEmail))})</p>${destination ? `<p><strong>Deliver to</strong> ${escapeHtml(destination)}</p>` : ''}<table><tr><th>Item</th><th>Qty</th><th>Unit</th><th>Total</th></tr>${rows}</table><p>Subtotal: ${usd(payload.subtotalCents)}</p>${orderNotesHtml(payload.notes)}`;
 }
 
 function trackingUrlForLine(tracking: TrackingLine) {
@@ -791,17 +795,17 @@ export async function sendCustomerCreatedNotice(payload: {
   }, { idempotencyKey: `customer-created-notice/${payload.centerId}`, retryTransientErrors: true });
 }
 
-export async function sendAdminNotificationEmail(payload: OrderEmailPayload) {
+export async function sendAdminNotificationEmail(payload: OrderEmailPayload, idempotencyKey?: string) {
   const cc = payload.adminCc ?? (payload.centerId
     ? (await loadAdminOrderCcByCenter([payload.centerId])).get(payload.centerId) ?? []
     : []);
   return deliverEmail('Admin notification email', {
     html: buildOrderHtml(payload),
-    text: buildCustomerOrderEmailContent(payload).text,
+    text: [checkoutDestination(payload.shipping), buildCustomerOrderEmailContent(payload).text].filter(Boolean).join('\n\n'),
     to: ADMIN_EMAIL,
     cc,
     subject: `New Order ${payload.orderId}`,
-  });
+  }, { idempotencyKey, retryTransientErrors: Boolean(idempotencyKey) });
 }
 
 export async function sendOrderEmail(payload: OrderEmailPayload) {
@@ -809,6 +813,50 @@ export async function sendOrderEmail(payload: OrderEmailPayload) {
     ...buildCustomerOrderEmailContent(payload),
     to: payload.customerEmail,
     subject: 'Thank You For Your Order!',
+  });
+}
+
+export function sendCheckoutConfirmation(receipt: CheckoutReceipt, customerEmail: string, idempotencyKey: string) {
+  const count = receipt.orders.length;
+  const subject = count === 1 ? 'Your Sobrew order is confirmed' : `Your ${count} Sobrew orders are confirmed`;
+  const summary = `${count === 1 ? 'Subtotal' : 'Combined subtotal'} · ${usd(checkoutSubtotal(receipt))}`;
+  const billing = checkoutBillingDescription(receipt);
+  const schedule = receipt.recurring_frequency ? `Recurring order · ${labelForRecurringFrequency(receipt.recurring_frequency)}` : '';
+  const details = receipt.orders.map(order => {
+    const destination = checkoutDestination(order);
+    const url = `${PORTAL_URL}/portal/orders/${order.order_id}`;
+    const number = `Order #${order.order_id.slice(0, 8)}`;
+    const items = order.placed_items.map(item => `${item.qty} × ${item.name} · ${usd(item.line_total_cents)}`);
+    const subtotal = `Subtotal · ${usd(order.subtotal_cents)}`;
+    const exempt = noAdditionalInvoice(order) ? 'No additional invoice required.' : '';
+    return {
+      html: `<tr><td style="padding:18px 24px;border-top:1px solid #d5e6df;line-height:1.55;overflow-wrap:anywhere">
+        <strong>${escapeHtml(destination)}</strong><br>
+        <a style="color:#2f4f3b" href="${url}">${number}</a>
+        <ul style="margin:10px 0;padding-left:20px">${items.map(item => `<li>${escapeHtml(item)}</li>`).join('')}</ul>
+        <strong>${subtotal}</strong>${exempt ? `<br>${exempt}` : ''}${orderNotesHtml(order.notes)}
+      </td></tr>`,
+      text: [destination, `${number} · ${url}`, ...items, subtotal, exempt,
+        ...(order.notes?.trim() ? ['Delivery instructions', order.notes.trim()] : [])].filter(Boolean).join('\n'),
+    };
+  });
+  const url = `${PORTAL_URL}/portal/checkout/confirmation/${receipt.checkout_id}`;
+  const html = emailShell({
+    eyebrow: formatEmailDate(receipt.created_at),
+    title: subject,
+    variant: 'order',
+    preheader: summary,
+    showTextSocialFooter: true,
+    body: `<tr><td style="padding:20px 24px;line-height:1.55">
+        <strong style="font-size:20px">${summary}</strong>
+        <p>${billing}</p>${schedule ? `<p>${escapeHtml(schedule)}</p>` : ''}
+        <a style="color:#2f4f3b" href="${url}">View confirmation</a>
+      </td></tr>${details.map(detail => detail.html).join('')}`,
+  });
+  const text = [subject, summary, billing, schedule, `View confirmation · ${url}`,
+    ...details.map(detail => detail.text), ...TEXT_SOCIAL_FOOTER_LINES].filter(Boolean).join('\n\n');
+  return deliverEmail('Checkout confirmation email', { to: customerEmail, subject, html, text }, {
+    idempotencyKey, retryTransientErrors: true,
   });
 }
 
@@ -885,6 +933,7 @@ export function buildShippedEmailContent(
     title: 'Your Sobrew order shipped.',
     variant: 'shipped',
     body: `
+      ${context.destination?.trim() ? `<tr><td style="padding:20px 28px 0;overflow-wrap:anywhere"><strong>Deliver to</strong> ${escapeHtml(context.destination)}</td></tr>` : ''}
       ${context.notes?.trim() ? `<tr><td style="padding:20px 28px;background:#fff9e8">${orderNotesHtml(context.notes)}</td></tr>` : ''}
       <tr>
         <td style="padding:30px 28px 10px 28px;">
@@ -1026,6 +1075,7 @@ export function buildShippedEmailText(
     '',
     'Good news: your order is officially on the road. While the boxes make their way to you, your purchase is helping fund recovery back here. Not a bad little two-for-one.',
     '',
+    ...(context.destination?.trim() ? [`Deliver to ${context.destination}`, ''] : []),
     ...trackingText,
     '',
     'Items in this shipment:',
