@@ -173,6 +173,7 @@ type SalaryPaymentRow = {
 };
 
 type WeeklySalesSpiffRow = {
+  adjustment_kind: 'sales_spiff' | 'bonus';
   first_order_id: string | null;
   amount_cents: number | string | null;
   id: string;
@@ -358,6 +359,8 @@ function errorMessage(error: string) {
   if (error === 'save_error') return 'Unable to save payroll settings.';
   if (error === 'salary_invalid') return 'Choose a valid monthly salary payment.';
   if (error === 'salary_not_ready') return 'That employee is not an active monthly salaried employee.';
+  if (error === 'bonus_duplicate') return 'This employee already has a bonus for those dates.';
+  if (error === 'bonus_invalid') return 'Choose an active hourly or salaried employee, valid dates, and a positive amount.';
   if (error === 'spiff_invalid') return 'Choose a valid sales SPIFF week, amount, and sales rep.';
   if (error === 'spiff_invoice_unpaid') return 'This first-order SPIFF is on hold until QuickBooks confirms the first order invoice is fully paid.';
   if (error === 'spiff_invoice_error') return 'Unable to verify the first order invoice in QuickBooks. Refresh before recording this SPIFF payment.';
@@ -389,6 +392,7 @@ function successMessage(success: string) {
   if (success === 'employee_already_paid') return 'Employee was already marked paid for the selected week.';
   if (success === 'salary_paid') return 'Monthly salary approved and marked paid.';
   if (success === 'salary_already_paid') return 'Monthly salary was already marked paid.';
+  if (success === 'bonus_saved') return 'One-time payroll bonus saved. No payment was sent.';
   if (success === 'spiff_saved') return 'Weekly sales SPIFF saved.';
   if (success === 'spiff_paid') return 'Weekly sales SPIFF marked paid.';
   if (success === 'spiff_already_paid') return 'Weekly sales SPIFF was already marked paid.';
@@ -1124,6 +1128,41 @@ async function addWeeklySalesSpiff(formData: FormData) {
   redirect(`${returnTo}${returnTo.includes('?') ? '&' : '?'}${result.error ? 'error=save_error' : 'success=spiff_saved'}`);
 }
 
+async function addWeeklyBonus(formData: FormData) {
+  'use server';
+  const current = await requireAdminSectionEdit('payroll', payrollHref({ error: 'write_denied', tab: 'payments' }));
+  const returnTo = safeReturnHref(formData, payrollHref({ tab: 'payments' }));
+  const profileId = String(formData.get('profile_id') ?? '');
+  const start = String(formData.get('week_start_date') ?? '');
+  const end = String(formData.get('week_end_date') ?? '');
+  const rawAmount = String(formData.get('amount') ?? '').trim();
+  const cents = dollarsToCents(rawAmount);
+  const redirectWith = (key: string) => redirect(`${returnTo}${returnTo.includes('?') ? '&' : '?'}${key}`);
+  if (!profileId || !isDateInput(start) || !isDateInput(end) || end < start ||
+      !/^\d{1,7}(?:\.\d{1,2})?$/.test(rawAmount) || !Number.isSafeInteger(cents) || cents <= 0) {
+    return redirectWith('error=bonus_invalid');
+  }
+  const [{ data: profile, error: profileError }, { data: settings, error: settingsError }] = await Promise.all([
+    supabaseAdmin.from('profiles').select('id,is_active').eq('id', profileId).eq('is_admin', true).maybeSingle(),
+    supabaseAdmin.from('admin_time_settings').select('compensation_type,active').eq('profile_id', profileId).maybeSingle(),
+  ]);
+  if (profileError || settingsError) return redirectWith('error=save_error');
+  if (!profile?.is_active || !settings?.active || !['hourly', 'salary'].includes(settings.compensation_type ?? '')) {
+    return redirectWith('error=bonus_invalid');
+  }
+  const payload = {
+    adjustment_kind: 'bonus' as const, profile_id: profileId, amount_cents: cents,
+    week_start_date: start, week_end_date: end, paid_at: null,
+    notes: String(formData.get('notes') ?? '').trim().slice(0, 500) || null,
+    created_by: current.profile.id, updated_by: current.profile.id,
+  };
+  const result = await supabaseAdmin.from('admin_weekly_sales_spiffs').insert(payload).select('id').single();
+  if (result.error) return redirectWith(result.error.code === '23505' ? 'error=bonus_duplicate' : 'error=save_error');
+  await recordAdminAuditLog({ action: 'weekly_bonus_saved', actorProfileId: current.profile.id,
+    after: { ...payload, payment_id: result.data.id }, sectionKey: 'payroll', supabase: supabaseAdmin, targetProfileId: profileId });
+  return redirectWith('success=bonus_saved');
+}
+
 async function markWeeklySalesSpiffPaid(formData: FormData) {
   'use server';
   const current = await requireAdminSectionEdit('payroll', payrollHref({ error: 'write_denied', tab: 'payments' }));
@@ -1729,11 +1768,12 @@ function applyWeeklySalesSpiffsToEmployeeGroups(grouped: Map<string | null, Empl
 }
 
 function applyWeeklySalesSpiffsToWorkTypeGroups(grouped: Map<PayrollReportWorkType, WorkTypePayrollGroup>, spiffs: WeeklySalesSpiffRow[]) {
-  const spiffCents = spiffs.reduce((sum, spiff) => sum + normalizeMoneyCents(spiff.amount_cents), 0);
-  if (!spiffCents) return;
-  const row = grouped.get('sales') ?? { entryCount: new Set<string>(), hourlyWageCents: 0, minutes: 0, salaryCents: 0, spiffCents: 0 };
-  row.spiffCents += spiffCents;
-  grouped.set('sales', row);
+  for (const spiff of spiffs) {
+    const category = spiff.adjustment_kind === 'bonus' ? UNASSIGNED_WORK_TYPE : 'sales';
+    const row = grouped.get(category) ?? { entryCount: new Set<string>(), hourlyWageCents: 0, minutes: 0, salaryCents: 0, spiffCents: 0 };
+    row.spiffCents += normalizeMoneyCents(spiff.amount_cents);
+    grouped.set(category, row);
+  }
 }
 
 function WorkTypeSelect({ defaultValue, includeUnassigned = true, name = 'work_type' }: { defaultValue?: string | null; includeUnassigned?: boolean; name?: string }) {
@@ -2246,7 +2286,7 @@ export default async function PayrollPage(
       .limit(500),
     fetchAllPages<WeeklySalesSpiffRow>((from, to) => supabaseAdmin
       .from('admin_weekly_sales_spiffs')
-      .select('id,profile_id,week_start_date,week_end_date,amount_cents,paid_at,notes,first_order_id')
+      .select('id,profile_id,week_start_date,week_end_date,amount_cents,paid_at,notes,first_order_id,adjustment_kind')
       .or(`and(week_start_date.lte.${toInput},week_end_date.gte.${fromInput}),and(paid_at.is.null,week_start_date.lte.${toInput})`)
       .order('week_start_date', { ascending: false })
       .order('paid_at', { ascending: false })
@@ -2405,7 +2445,7 @@ export default async function PayrollPage(
   const selectedWeeklySalesSpiffs = weeklySalesSpiffs
     .filter((spiff) => spiff.week_start_date <= toInput && (spiff.week_end_date >= fromInput || Boolean((spiff.first_order_id || isMileageReimbursement(spiff)) && !spiff.paid_at)))
     .filter((spiff) => !selectedAdmin || spiff.profile_id === selectedAdmin)
-    .filter(() => isWorkspace || !filterWorkType || filterWorkType === 'sales');
+    .filter((row) => isWorkspace || !filterWorkType || filterWorkType === (row.adjustment_kind === 'bonus' ? UNASSIGNED_WORK_TYPE : 'sales'));
   const selectedPaidWeeklySalesSpiffs = selectedWeeklySalesSpiffs.filter((spiff) => spiff.paid_at);
   const spiffInvoiceEligibility = await getCommissionInvoiceEligibility(selectedWeeklySalesSpiffs
     .filter((spiff) => !spiff.paid_at && spiff.first_order_id)
@@ -2440,6 +2480,7 @@ export default async function PayrollPage(
     const wagesCents = Math.round(payment?.unpaidWageCents ?? 0);
     const spiffCents = Math.round(spiffs.reduce((sum, row) => sum + normalizeMoneyCents(row.amount_cents), 0));
     const salaryCents = Math.round(salary && !salary.payment?.paid_at ? salary.salaryAmountCents : 0);
+    const bonusCents = Math.round(spiffs.filter((row) => row.adjustment_kind === 'bonus').reduce((sum, row) => sum + normalizeMoneyCents(row.amount_cents), 0));
     const totalCents = wagesCents + spiffCents + salaryCents;
     const paid = totalCents === 0 && Boolean(payment?.lockedEntryCount || salary?.payment?.paid_at || selectedPaidWeeklySalesSpiffs.some((row) => row.profile_id === profileId));
     return {
@@ -2447,7 +2488,7 @@ export default async function PayrollPage(
       minutes: payment?.minutes ?? 0, overtimeMinutes: payment?.overtimeMinutes ?? 0,
       overtimePremiumCents: payment?.unpaidOvertimePremiumCents ?? 0,
       shiftCount: payment?.completedEntryCount ?? 0,
-      wagesCents, spiffCents, salaryCents, totalCents, paid,
+      wagesCents, spiffCents: spiffCents - bonusCents, bonusCents, salaryCents, totalCents, paid,
       approvalCount: payment?.unapprovedEntryCount ?? 0, openCount: payment?.openEntryCount ?? 0, openBreakCount,
       heldSpiffCount: selectedWeeklySalesSpiffs.filter((row) => row.profile_id === profileId && !row.paid_at && !spiffIsPayable(row)).length,
       ready: !paymentDataError && Boolean(profileId) && !payment?.openEntryCount && !payment?.unapprovedEntryCount && !openBreakCount && (totalCents > 0 || unpaidEntries.length > 0),
@@ -2634,7 +2675,7 @@ export default async function PayrollPage(
           <div className="payroll-metrics grid grid-cols-2 gap-3 xl:grid-cols-5">
             <StatTile label="Estimated Salary" value={usd(totalSalaryPay)} detail="Prorated estimate for salaried employees in range." />
             <StatTile label="Paid Salary Records" value={usd(selectedSalaryPaidCents)} detail={`${selectedSalaryPaymentRows.length} salary payment record${selectedSalaryPaymentRows.length === 1 ? '' : 's'} in range.`} />
-            <StatTile label="Paid SPIFFs" value={usd(selectedPaidSalesSpiffCents)} detail={`${selectedPaidWeeklySalesSpiffs.length} paid SPIFF record${selectedPaidWeeklySalesSpiffs.length === 1 ? '' : 's'} in range.`} />
+            <StatTile label="Paid incentives & bonuses" value={usd(selectedPaidSalesSpiffCents)} detail={`${selectedPaidWeeklySalesSpiffs.length} paid payroll adjustment${selectedPaidWeeklySalesSpiffs.length === 1 ? '' : 's'} in range.`} />
             <StatTile label="Pay Before Deferred Accrual" value={usd(totalPay)} detail="Hourly wages, estimated salary, and paid sales SPIFFs for the selected filters. Deferred earnings above include all labor tags." />
             <StatTile label="Production Hours" value={hoursLabel(productionPaidMinutes)} detail="Hours clocked or allocated to Production." />
           </div>
@@ -2737,7 +2778,7 @@ export default async function PayrollPage(
                         <td className="px-4 py-3 text-slate-700">{formatDateInputLabel(spiff.week_start_date)} to {formatDateInputLabel(spiff.week_end_date)}</td>
                         <td className="px-4 py-3 text-right font-semibold text-slate-950">{usd(normalizeMoneyCents(spiff.amount_cents))}</td>
                         <td className="px-4 py-3 text-slate-700">{formatCentralDateTime(spiff.paid_at, 'Not paid')}</td>
-                        <td className="rounded-r-xl px-4 py-3 text-slate-600">{spiff.notes || ''}</td>
+                        <td className="rounded-r-xl px-4 py-3 text-slate-600">{spiff.adjustment_kind === 'bonus' ? 'Bonus' : 'Incentive'}{spiff.notes ? `: ${spiff.notes}` : ''}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -2757,7 +2798,7 @@ export default async function PayrollPage(
                     key={workType}
                     label={payrollReportWorkTypeLabel(workType)}
                     value={usd(totalCents)}
-                    detail={`${hoursLabel(row.minutes)} paid hours across ${row.entryCount.size} shift(s).${row.salaryCents ? ` Salary ${usd(row.salaryCents)}.` : ''}${row.spiffCents ? ` SPIFFs ${usd(row.spiffCents)}.` : ''}`}
+                    detail={`${hoursLabel(row.minutes)} paid hours across ${row.entryCount.size} shift(s).${row.salaryCents ? ` Salary ${usd(row.salaryCents)}.` : ''}${row.spiffCents ? ` Incentives/bonuses ${usd(row.spiffCents)}.` : ''}`}
                   />
                 );
               })}
@@ -2852,6 +2893,22 @@ export default async function PayrollPage(
       {isWorkspace ? <details id="payment-adjustments" className="card payroll-disclosure" open={activeTab === 'payments'}>
         <summary className="payroll-tool-summary"><span>Incentives, individual payments & history</span><ChevronDown className="payroll-chevron" size={18} aria-hidden="true" /></summary>
         <div className="mt-4 space-y-4">
+          {canEditPayroll && !weeklySalesSpiffsResult.error ? <form action={addWeeklyBonus} className="card space-y-4">
+            {returnToInput(paymentsReturnUrl)}
+            <h2 className="text-xl font-semibold text-slate-950">Add one-time bonus</h2>
+            <p className="text-sm text-slate-600">Adds a separate bonus to the selected pay period without sending a payment or changing hours.</p>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <label className="text-sm">Bonus employee<select className="input" name="profile_id" required defaultValue="">
+                <option value="">Choose employee</option>
+                {activeAdmins.filter((admin) => { const setting = timeByProfile.get(admin.id); return setting?.active && ['hourly', 'salary'].includes(setting.compensation_type ?? ''); }).map((admin) => <option key={admin.id} value={admin.id}>{profileLabel(admin)}</option>)}
+              </select></label>
+              <label className="text-sm">Bonus period start<input className="input" type="date" name="week_start_date" defaultValue={fromInput} required /></label>
+              <label className="text-sm">Bonus period end<input className="input" type="date" name="week_end_date" defaultValue={toInput} required /></label>
+              <label className="text-sm">Bonus amount<input className="input" type="number" name="amount" min="0.01" step="0.01" required /></label>
+            </div>
+            <input aria-label="Bonus note" className="input" name="notes" maxLength={500} placeholder="Optional note" />
+            <PendingSubmitButton className="btn-primary" label="Save bonus" pendingLabel="Saving…" />
+          </form> : null}
           <section className="grid gap-5 xl:grid-cols-[0.85fr_1.15fr]">
             {canEditPayroll ? (
               <form action={addWeeklySalesSpiff} className="card space-y-4">
@@ -2903,12 +2960,12 @@ export default async function PayrollPage(
 
             <section className="card space-y-4">
               <div>
-                <h2 className="text-xl font-semibold text-slate-950">Weekly sales SPIFFs</h2>
+                <h2 className="text-xl font-semibold text-slate-950">Weekly incentives & bonuses</h2>
                 <p className="mt-1 text-sm text-slate-500">
                   {usd(selectedUnpaidSalesSpiffCents)} due and {usd(selectedPaidSalesSpiffCents)} paid. New first-order SPIFFs from September 30, 2026 require a fully paid first invoice and carry forward until paid. Existing SPIFFs keep their original rules.
                 </p>
               </div>
-              {!selectedWeeklySalesSpiffs.length ? <EmptyState message="No weekly sales SPIFF records found for the selected filters." /> : null}
+              {!selectedWeeklySalesSpiffs.length ? <EmptyState message="No payroll adjustments found for the selected filters." /> : null}
               {selectedWeeklySalesSpiffs.length ? (
                 <div className="overflow-x-auto">
                   <table className="w-full min-w-[56rem] border-separate border-spacing-y-2 text-left text-sm">
@@ -2935,7 +2992,7 @@ export default async function PayrollPage(
                               <span className="inline-flex rounded-full bg-rose-50 px-3 py-1 text-xs font-semibold uppercase tracking-[0.12em] text-rose-700 ring-1 ring-rose-100">Not paid</span>
                             )}
                           </td>
-                          <td className="px-4 py-3 text-slate-600">{spiff.notes || ''}</td>
+                          <td className="px-4 py-3 text-slate-600">{spiff.adjustment_kind === 'bonus' ? 'Bonus' : 'Incentive'}{spiff.notes ? `: ${spiff.notes}` : ''}</td>
                           <td className="rounded-r-xl px-4 py-3">
                             {spiff.paid_at && canEditPayroll ? (
                               <form action={markWeeklySalesSpiffUnpaid}>

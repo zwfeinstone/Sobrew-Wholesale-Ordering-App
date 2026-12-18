@@ -119,6 +119,19 @@ describe('recording consolidated payroll', () => {
     expect(db.writes).toEqual([]);
   });
 
+  it('includes a one-time bonus in the reviewed payment, without invoice eligibility or duplicate settlement', async () => {
+    const db = database({ admin_time_entries: [entry()],
+      admin_weekly_sales_spiffs: [spiff({ adjustment_kind: 'bonus', amount_cents: 30000, first_order_id: null })] });
+    expect(await run(db)).toMatchObject({ error: 'payroll_payment_changed', recordedCount: 0 });
+    expect(db.writes).toEqual([]);
+    const reviewed = snapshot({ spiffIds: ['spiff-a'], spiffCents: 30000 });
+    expect(await run(db, [reviewed])).toMatchObject({ recordedCount: 2, completedEmployees: 1 });
+    expect(mocks.eligibility).not.toHaveBeenCalled();
+    expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({ action: 'weekly_bonus_marked_paid' }));
+    expect(await run(db, [reviewed])).toMatchObject({ error: 'payroll_payment_changed', recordedCount: 0 });
+    expect(db.writes).toHaveLength(2);
+  });
+
   it('preflights every employee before changing the first employee', async () => {
     const db = database({ admin_time_entries: [entry(), entry({ id: 'entry-b', profile_id: 'employee-b', status: 'submitted' })] });
     expect(await run(db, [snapshot(), snapshot({ profileId: 'employee-b', entryIds: ['entry-b'] })])).toMatchObject({ error: 'unapproved_entries', recordedCount: 0 });

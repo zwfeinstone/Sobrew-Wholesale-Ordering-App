@@ -178,9 +178,9 @@ export type Database = Omit<GeneratedDatabase, 'public'> & {
         Update: PublicSchema['Tables']['centers']['Update'] & { invoice_recipients_configured_at?: string | null; automatic_invoice_only?: boolean };
       };
       admin_weekly_sales_spiffs: PublicSchema['Tables']['admin_weekly_sales_spiffs'] & {
-        Row: PublicSchema['Tables']['admin_weekly_sales_spiffs']['Row'] & { first_order_id: string | null };
-        Insert: PublicSchema['Tables']['admin_weekly_sales_spiffs']['Insert'] & { first_order_id?: string | null };
-        Update: PublicSchema['Tables']['admin_weekly_sales_spiffs']['Update'] & { first_order_id?: string | null };
+        Row: PublicSchema['Tables']['admin_weekly_sales_spiffs']['Row'] & { first_order_id: string | null; adjustment_kind: 'sales_spiff' | 'bonus' };
+        Insert: PublicSchema['Tables']['admin_weekly_sales_spiffs']['Insert'] & { first_order_id?: string | null; adjustment_kind?: 'sales_spiff' | 'bonus' };
+        Update: PublicSchema['Tables']['admin_weekly_sales_spiffs']['Update'] & { first_order_id?: string | null; adjustment_kind?: 'sales_spiff' | 'bonus' };
       };
       monthly_commission_payouts: PublicSchema['Tables']['monthly_commission_payouts'] & {
         Row: PublicSchema['Tables']['monthly_commission_payouts']['Row'] & { paid_order_ids: string[] | null; gross_commission_cents: number | null; hourly_base_offset_cents: number };

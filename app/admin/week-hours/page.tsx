@@ -39,6 +39,7 @@ type TimeEntry = {
 };
 
 type WeeklySalesSpiff = {
+  adjustment_kind: 'sales_spiff' | 'bonus';
   amount_cents: number | string | null;
   first_order_id: string | null;
   id: string;
@@ -264,7 +265,7 @@ export default async function WeekHoursPage(props: { searchParams?: Promise<Sear
       .limit(50000),
     fetchAllPages<WeeklySalesSpiff>((from, to) => supabaseAdmin
       .from('admin_weekly_sales_spiffs')
-      .select('id,profile_id,week_start_date,week_end_date,amount_cents,paid_at,notes,first_order_id')
+      .select('id,profile_id,week_start_date,week_end_date,amount_cents,paid_at,notes,first_order_id,adjustment_kind')
       .eq('profile_id', current.profile.id)
       .or(`and(week_start_date.lte.${spiffQueryEndInput},week_end_date.gte.${spiffQueryStartInput}),and(first_order_id.not.is.null,paid_at.is.null,week_start_date.lte.${week.weekEndInput}),and(first_order_id.is.null,notes.ilike.*mileage*,paid_at.is.null,week_start_date.lte.${week.weekEndInput}),and(first_order_id.not.is.null,paid_at.gte.${week.weekStart.toISOString()},paid_at.lte.${queryEnd.toISOString()},week_start_date.lte.${week.weekEndInput})`)
       .order('week_start_date', { ascending: false })
@@ -297,7 +298,8 @@ export default async function WeekHoursPage(props: { searchParams?: Promise<Sear
   const entries = ((timeEntriesResult.data ?? []) as TimeEntry[]).filter((entry) => entry.status !== 'void');
   const ownPayments = weeklySalesSpiffsResult.data.filter((spiff) => spiff.profile_id === current.profile.id);
   const ownMileage = ownPayments.filter(isMileageReimbursement);
-  const ownSpiffs = ownPayments.filter((payment) => !isMileageReimbursement(payment));
+  const ownBonuses = ownPayments.filter((payment) => payment.adjustment_kind === 'bonus' && dateRangesOverlap(payment.week_start_date, payment.week_end_date, week.weekStartInput, week.weekEndInput));
+  const ownSpiffs = ownPayments.filter((payment) => payment.adjustment_kind !== 'bonus' && !isMileageReimbursement(payment));
   const [invoiceEligibility, spiffOrdersResult] = await Promise.all([
     getCommissionInvoiceEligibility(ownSpiffs.filter((spiff) => !spiff.paid_at && spiff.first_order_id).map((spiff) => spiff.first_order_id!)),
     fetchAllByIds<SpiffOrder>(ownSpiffs.flatMap((spiff) => spiff.first_order_id ? [spiff.first_order_id] : []), (ids, from, to) => supabaseAdmin
@@ -381,6 +383,7 @@ export default async function WeekHoursPage(props: { searchParams?: Promise<Sear
         </section>
       ) : null}
 
+      {ownBonuses.length ? <section className="card space-y-2"><h2 className="text-xl font-semibold">One-time bonuses this week</h2>{ownBonuses.map((bonus) => <p key={bonus.id}>{usd(normalizeMoneyCents(bonus.amount_cents))} · {bonus.paid_at ? 'Paid' : 'Not paid'}</p>)}</section> : null}
       <WeekHoursMileage
         payments={ownMileage}
         error={Boolean(weeklySalesSpiffsResult.error)}
